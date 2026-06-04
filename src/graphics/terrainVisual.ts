@@ -8,12 +8,14 @@ export function terrainElevation(type: TerrainType): number {
   switch (type) {
     case 'water':
     case 'deep_water':
-    case 'river':
       return 0;
+    case 'river':
+      return 1;
     case 'bridge':
     case 'road':
       return 1;
     case 'grass':
+    case 'beach':
       return 1;
     case 'forest':
       return 2;

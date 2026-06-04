@@ -32,7 +32,7 @@ describe('taxCollector path targets', () => {
     const tiles = new Set(['24,24', '26,24']);
     const map = mockMap(() => true);
 
-    const spot = approachTileForBuilding(map, tiles, farm, 24.5, 25.5);
+    const spot = approachTileForBuilding(map, tiles, farm, 24, 25);
     expect(spot).not.toBeNull();
     const sx = Math.floor(spot!.x);
     const sy = Math.floor(spot!.y);

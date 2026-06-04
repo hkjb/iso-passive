@@ -1,14 +1,21 @@
 import Phaser from 'phaser';
-import type { GameScene } from './GameScene';
+import { GameScene } from './GameScene';
 import { isGuildPlacementMode, type PlacementMode } from '@/systems/map';
 import type { NpcBehavior } from '@/entities/NPC';
 import { reputationTierLines } from '@/simulation/prestige';
 import { GUILD_UPGRADE_COST } from '@/simulation/guild';
 import { FLAG_PLACE_COST } from '@/simulation/flagCosts';
 import { buildHudEventLines, formatEventLogBlock } from '@/ui/hudFormat';
+import {
+  RaidBannerController,
+  raidBannerKey,
+} from '@/ui/raidBannerController';
+import { ToastQueue } from '@/ui/toastQueue';
 import { formatGoldHudSubline } from '@/ui/goldHudLine';
+import { primeSceneTexts } from '@/graphics/textQuality';
 import { HUD_TYPE } from '@/ui/hudTypography';
-import { mapGutterRects, mapViewportInsets, toolPanelX } from '@/ui/mapViewport';
+import { toolPanelX } from '@/ui/mapViewport';
+import { pointerInHudZone } from '@/ui/hudHitTest';
 import { topHudLayout } from '@/ui/topHudLayout';
 import { moraleBarColor } from '@/simulation/morale';
 import {
@@ -43,7 +50,9 @@ import {
   placementAffordMessage,
 } from '@/ui/placementAfford';
 import type { SelectedBuildingInfo } from '@/simulation/buildingInfo';
+import type { SelectedUnitCard } from '@/simulation/unitInspect';
 import type { SelectedTowerInfo } from '@/simulation/towerInfo';
+import type { SelectedTileInfo } from '@/ui/tileInspect';
 import {
   GAME_EVENTS,
   type SimUpdatePayload,
@@ -51,10 +60,12 @@ import {
   type PlacementHoverPayload,
   type FlagBroadcastPayload,
   type GameOverPayload,
+  type CampaignCompletePayload,
   type StartGamePromptPayload,
   type RaidTelegraphPayload,
 } from '@/events/gameEvents';
 import { GameOverOverlay } from '@/ui/gameOverOverlay';
+import { CampaignVictoryOverlay } from '@/ui/campaignVictoryOverlay';
 import { StartGameOverlay } from '@/ui/startGameOverlay';
 import { TOOL_COLORS, UI_FONT, UI_FONT_MONO } from '@/ui/theme';
 import {
@@ -92,9 +103,10 @@ const MODE_CHIP_COPY: Partial<
 type RaidBannerSeverity = 'info' | 'warn' | 'danger';
 
 export class UIScene extends Phaser.Scene {
+  private readonly toastQueue = new ToastQueue();
+  private readonly raidBannerCtrl = new RaidBannerController();
   private goldMainText!: Phaser.GameObjects.Text;
   private goldSubText!: Phaser.GameObjects.Text;
-  private popText!: Phaser.GameObjects.Text;
   private repTierText!: Phaser.GameObjects.Text;
   private slotLineText!: Phaser.GameObjects.Text;
   private topHudBg!: Phaser.GameObjects.Graphics;
@@ -108,8 +120,8 @@ export class UIScene extends Phaser.Scene {
   private selectionDivider!: Phaser.GameObjects.Graphics;
   private statsEventDivider!: Phaser.GameObjects.Graphics;
   private repMoraleDivider!: Phaser.GameObjects.Graphics;
-  private heroCardBg!: Phaser.GameObjects.Rectangle;
   private memorialText!: Phaser.GameObjects.Text;
+  private heroCardBg!: Phaser.GameObjects.Rectangle;
   private npcPanel!: Phaser.GameObjects.Container;
   private npcPortrait!: Phaser.GameObjects.Image;
   private npcNameText!: Phaser.GameObjects.Text;
@@ -120,7 +132,6 @@ export class UIScene extends Phaser.Scene {
   private objectiveHelpBtn!: Phaser.GameObjects.Text;
   private objectiveFullText = '';
   private threatPulseTween?: Phaser.Tweens.Tween;
-  private sideChrome!: Phaser.GameObjects.Graphics;
   private bottomChrome!: Phaser.GameObjects.Graphics;
   private footerHelpText!: Phaser.GameObjects.Text;
   private buildingTitleText!: Phaser.GameObjects.Text;
@@ -133,6 +144,9 @@ export class UIScene extends Phaser.Scene {
   private raidDismissText!: Phaser.GameObjects.Text;
   private raidBannerTimer?: Phaser.Time.TimerEvent;
   private lastRaidBannerText = '';
+  private lastRaidBannerKey: string | null = null;
+  /** Auto-hidden until raid phase changes (does not suppress future phases). */
+  private raidBannerAutoHiddenKey: string | null = null;
   private objectiveShown = false;
   private activePlacementMode: PlacementMode = 'none';
   private modeChip!: Phaser.GameObjects.Container;
@@ -145,8 +159,11 @@ export class UIScene extends Phaser.Scene {
   private autopilotOn = true;
   private gameOverOverlay!: GameOverOverlay;
   private startGameOverlay!: StartGameOverlay;
+  private campaignVictoryOverlay!: CampaignVictoryOverlay;
   private gameOverUiActive = false;
   private startGameUiActive = false;
+  private mapPointerBridgeBound = false;
+  private campaignVictoryUiActive = false;
   private toolPanelGfx!: Phaser.GameObjects.Graphics;
   private toolSectionLabels: Phaser.GameObjects.Text[] = [];
   private showDebugStrip = false;
@@ -172,16 +189,35 @@ export class UIScene extends Phaser.Scene {
     }
 
     this.gameOverOverlay = new GameOverOverlay();
-    this.gameOverOverlay.setOnRespawn((seed) => game.respawnTown(seed));
+    this.gameOverOverlay.setOnRespawn((seed, campaignLevelId) =>
+      game.respawnTown(seed, campaignLevelId)
+    );
     this.startGameOverlay = new StartGameOverlay();
-    this.startGameOverlay.setOnStart((seed) => {
+    this.startGameOverlay.setOnStart((seed, campaignLevelId) => {
       this.startGameUiActive = false;
       this.setGameplayHudVisible(true);
-      (this.scene.get('GameScene') as GameScene)?.beginPlay(seed);
+      const g = this.scene.get('GameScene') as GameScene;
+      g?.setKeyboardBlockedByUi(false);
+      g?.beginPlay(seed, campaignLevelId);
+      g?.syncUI();
+    });
+    this.campaignVictoryOverlay = new CampaignVictoryOverlay();
+    this.campaignVictoryOverlay.setOnAction((action, nextLevelId) => {
+      this.setCampaignVictoryUi(false);
+      const g = this.scene.get('GameScene') as GameScene;
+      g?.setKeyboardBlockedByUi(false);
+      if (action === 'next' && nextLevelId !== undefined) {
+        g?.beginPlay(undefined, nextLevelId);
+      } else {
+        GameScene.requestStartModalOnBoot();
+        g?.restartFreePlay();
+      }
+      g?.syncUI();
     });
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.gameOverOverlay.destroy();
       this.startGameOverlay.destroy();
+      this.campaignVictoryOverlay.destroy();
     });
 
     this.drawPanel(
@@ -199,13 +235,6 @@ export class UIScene extends Phaser.Scene {
       ...HUD_TYPE.smMuted,
       fontFamily: UI_FONT,
     });
-    this.popText = this.add
-      .text(sx, STATUS.popY, '', {
-        ...HUD_TYPE.md,
-        fontFamily: UI_FONT,
-        color: '#a8dadc',
-      })
-      .setVisible(false);
     this.repTierText = this.add.text(sx, STATUS.repTierY, '', {
       ...HUD_TYPE.sm,
       fontFamily: UI_FONT,
@@ -262,20 +291,21 @@ export class UIScene extends Phaser.Scene {
         0.06
       )
       .setOrigin(0, 0)
-      .setStrokeStyle(1, 0x3d5a80, 0.45);
+      .setStrokeStyle(1, 0x3d5a80, 0.45)
+      .setVisible(false)
+      .setActive(false)
+      .setScrollFactor(0)
+      .setDepth(1000);
     this.npcPanel = this.add.container(
       STATUS_PANEL.x + STATUS_PANEL.pad,
       STATUS.heroCardY + 8
     );
     const placeholderKey = ensurePlaceholderPortrait(this.textures);
     this.npcPortrait = this.add
-      .image(
-        STATUS.heroPortraitSize / 2,
-        STATUS.heroPortraitSize / 2,
-        placeholderKey
-      )
-      .setDisplaySize(STATUS.heroPortraitSize, STATUS.heroPortraitSize)
-      .setVisible(false);
+      .image(0, 0, placeholderKey)
+      .setDisplaySize(0, 0)
+      .setVisible(false)
+      .setActive(false);
     this.npcNameText = this.add.text(STATUS.heroTextX, 0, '', {
       ...HUD_TYPE.md,
       fontFamily: UI_FONT,
@@ -305,13 +335,21 @@ export class UIScene extends Phaser.Scene {
       '',
       { ...HUD_TYPE.sm, color: '#c9ada7', lineSpacing: 2 }
     );
-    this.buildingTitleText = this.add.text(
-      sx,
-      STATUS.buildingTitleY,
-      'Click map to inspect',
-      { ...HUD_TYPE.md, fontFamily: UI_FONT, color: '#f1faee', fontStyle: 'bold' }
-    );
-    this.buildingHpBar = this.add.graphics();
+    this.buildingTitleText = this.add
+      .text(
+        STATUS_PANEL.x + STATUS_PANEL.pad,
+        STATUS.buildingTitleY,
+        'Click map to inspect',
+        {
+          ...HUD_TYPE.md,
+          fontFamily: UI_FONT,
+          color: '#f1faee',
+          fontStyle: 'bold',
+          wordWrap: { width: STATUS.contentW },
+        }
+      )
+      .setOrigin(0, 0);
+    this.buildingHpBar = this.add.graphics().setVisible(false);
     this.buildingDetailText = this.add.text(
       STATUS_PANEL.x + STATUS_PANEL.pad,
       STATUS.buildingDetailY,
@@ -347,6 +385,10 @@ export class UIScene extends Phaser.Scene {
         wordWrap: { width: TOOLS.hintW - 8 },
       }
     );
+    this.hintText
+      .setAlpha(0)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', () => this.dismissToolNotifications());
 
     const raidDismissX = RAID_BANNER.w / 2 - 14;
     const raidTextW =
@@ -368,6 +410,7 @@ export class UIScene extends Phaser.Scene {
         wordWrap: { width: raidTextW },
       })
       .setOrigin(0.5, 0);
+    const dismissHit = new Phaser.Geom.Rectangle(-14, 4, 40, 32);
     this.raidDismissText = this.add
       .text(raidDismissX, 10, '×', {
         fontSize: '18px',
@@ -375,8 +418,11 @@ export class UIScene extends Phaser.Scene {
         fontStyle: 'bold',
       })
       .setOrigin(0.5, 0)
-      .setInteractive({ useHandCursor: true });
-    this.raidDismissText.on('pointerdown', () => this.dismissRaidBanner());
+      .setInteractive(dismissHit, Phaser.Geom.Rectangle.Contains);
+    if (this.raidDismissText.input) {
+      this.raidDismissText.input.cursor = 'pointer';
+    }
+    this.raidDismissText.on('pointerdown', () => this.dismissRaidBanner(true));
     this.raidBanner.add([
       this.raidBannerBg,
       this.raidBannerText,
@@ -417,7 +463,7 @@ export class UIScene extends Phaser.Scene {
     this.modeChip.setVisible(false);
 
     this.toolPanelGfx = this.drawPanel(
-      TOOL_PANEL.x,
+      toolPanelX(this.scale.width),
       TOOL_PANEL.y,
       TOOL_PANEL.w,
       TOOL_PANEL.h
@@ -562,13 +608,12 @@ export class UIScene extends Phaser.Scene {
       .setDepth(1001)
       .setVisible(this.showDebugStrip);
 
-    this.sideChrome = this.add.graphics().setScrollFactor(0).setDepth(997);
     this.bottomChrome = this.add.graphics().setScrollFactor(0).setDepth(999);
     this.footerHelpText = this.add
       .text(
         FOOTER.x + 8,
         footerY() + 4,
-        'Pan: drag · Space+drag · WASD  |  Zoom: slider or wheel  |  F9 layout debug  |  Esc cancel',
+        'Pan: drag · Space+drag · WASD  |  Right-click: deselect  |  Zoom: wheel or slider  |  Esc cancel',
         { fontSize: '11px',        fontFamily: UI_FONT,
         color: '#6c757d' }
       )
@@ -578,6 +623,8 @@ export class UIScene extends Phaser.Scene {
     this.setupZoomSlider(game);
     this.paintStatsEventDivider();
     this.applyResponsiveLayout();
+    this.events.on('display-zoom-changed', () => primeSceneTexts(this));
+    primeSceneTexts(this);
     this.scale.on('resize', () => this.applyResponsiveLayout());
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', () => this.applyResponsiveLayout());
@@ -586,7 +633,6 @@ export class UIScene extends Phaser.Scene {
     for (const t of [
       this.goldMainText,
       this.goldSubText,
-      this.popText,
       this.repTierText,
       this.slotLineText,
       this.repLabel,
@@ -609,17 +655,25 @@ export class UIScene extends Phaser.Scene {
     this.selectionDivider.setScrollFactor(0).setDepth(1001);
     this.statsEventDivider.setScrollFactor(0).setDepth(1001);
     this.repMoraleDivider.setScrollFactor(0).setDepth(1001);
-    this.heroCardBg.setScrollFactor(0).setDepth(1000);
     this.buildingHpBar.setScrollFactor(0).setDepth(1001);
+    this.heroCardBg.setScrollFactor(0).setDepth(1000);
     this.npcPanel.setScrollFactor(0).setDepth(1001);
     this.raidBanner.setScrollFactor(0).setDepth(1002);
 
     this.input.keyboard?.on('keydown-ESC', () => {
-      if (this.startGameUiActive || this.gameOverUiActive) return;
+      if (
+        this.startGameUiActive ||
+        this.gameOverUiActive ||
+        this.campaignVictoryUiActive
+      ) {
+        return;
+      }
       if (this.activePlacementMode !== 'none') {
         game.events.emit(GAME_EVENTS.cancelPlacement);
       }
     });
+
+    this.bindMapPointerBridge(game);
 
     game.events.on(GAME_EVENTS.cancelPlacement, () => {
       this.activePlacementMode = 'none';
@@ -632,11 +686,16 @@ export class UIScene extends Phaser.Scene {
     });
 
     game.events.on(GAME_EVENTS.tileSelected, (payload: TileSelectedPayload) => {
+      const gameScene = this.scene.get('GameScene') as GameScene;
+      if (gameScene?.hasSelectedUnit()) {
+        this.setMapInspectVisible(false);
+        return;
+      }
+      this.setMapInspectVisible(true);
       this.refreshSelectionPanel(
         payload.building,
         payload.tower,
-        payload.x,
-        payload.y
+        payload.tileInfo
       );
     });
 
@@ -654,43 +713,68 @@ export class UIScene extends Phaser.Scene {
     );
 
     game.events.on(GAME_EVENTS.placementFailed, (msg: string) => {
-      this.hintText.setText(msg);
+      this.notify(msg);
     });
 
     game.events.on(GAME_EVENTS.autopilotPlaced, (msg: string) => {
-      this.hintText.setText(msg);
+      this.notify(msg);
     });
 
     game.events.on(
       GAME_EVENTS.flagBroadcast,
       (payload: FlagBroadcastPayload) => {
-        this.hintText.setText(
+        this.notify(
           `${payload.count} hero${payload.count === 1 ? '' : 'es'} answering ${payload.type} flag`
         );
       }
     );
 
     game.events.on(GAME_EVENTS.heroFallen, () => {
-      this.hintText.setText('A hero has fallen — see memorial below');
+      this.notify('A hero has fallen — see memorial below', 6000);
     });
 
     game.events.on(GAME_EVENTS.gameOver, (payload: GameOverPayload) => {
       this.clearPlacementUi();
       this.setGameOverUi(true, payload);
-      this.dismissRaidBanner();
+      this.dismissRaidBanner(true);
+      this.toastQueue.clear();
       this.hintText.setText('');
     });
 
     game.events.on(
-      GAME_EVENTS.raidTelegraph,
-      (payload: RaidTelegraphPayload) => {
-        this.setRaidBanner(
-          `Assault in ${Math.ceil(payload.ms / 1000)}s — ${payload.name} from ${payload.front}`,
-          'warn',
-          false
-        );
+      GAME_EVENTS.campaignComplete,
+      (payload: CampaignCompletePayload) => {
+        this.clearPlacementUi();
+        this.setCampaignVictoryUi(true, payload);
+        this.dismissRaidBanner(true);
+        this.toastQueue.clear();
+        this.hintText.setText('');
       }
     );
+
+    game.events.on(
+      GAME_EVENTS.raidTelegraph,
+      (payload: RaidTelegraphPayload) => {
+        const key = `telegraph:${payload.name}`;
+        const view = this.raidBannerCtrl.resolveTelegraph(payload);
+        if (view && key !== this.raidBannerAutoHiddenKey) {
+          this.lastRaidBannerKey = key;
+          this.setRaidBanner(view.text, view.severity, view.persistWhileRaid);
+        } else {
+          this.setRaidBanner(null);
+        }
+      }
+    );
+
+    this.time.addEvent({
+      delay: 250,
+      loop: true,
+      callback: () => {
+        if (this.toastQueue.tick(this.time.now)) {
+          this.applyHintDisplay();
+        }
+      },
+    });
 
     this.runLayoutSelfCheck();
 
@@ -702,10 +786,81 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * UIScene is the top input layer (`setTopOnly`); forward map-area clicks to
+   * GameScene when the pointer did not hit an interactive HUD widget.
+   */
+  private setMapInspectVisible(visible: boolean): void {
+    this.buildingTitleText.setVisible(visible);
+    this.buildingDetailText.setVisible(visible);
+    if (!visible) {
+      this.setBuildingHpBarVisible(false);
+      this.selectionDivider.clear();
+    }
+  }
+
+  private bindMapPointerBridge(game: GameScene): void {
+    if (this.mapPointerBridgeBound) return;
+    this.mapPointerBridgeBound = true;
+
+    const hudDims = () => ({ w: this.scale.width, h: this.scale.height });
+    const mapBlocked = () =>
+      this.startGameUiActive ||
+      this.gameOverUiActive ||
+      this.campaignVictoryUiActive;
+
+    const shouldForward = (
+      pointer: Phaser.Input.Pointer,
+      over: Phaser.GameObjects.GameObject[]
+    ) => {
+      if (mapBlocked()) return false;
+      if (pointerInHudZone(pointer.x, pointer.y, hudDims())) return false;
+      return over.length === 0;
+    };
+
+    this.input.on(
+      'pointerdown',
+      (
+        pointer: Phaser.Input.Pointer,
+        currentlyOver: Phaser.GameObjects.GameObject[]
+      ) => {
+        if (!shouldForward(pointer, currentlyOver)) return;
+        game.onMapPointerDown(pointer);
+      }
+    );
+    this.input.on(
+      'pointermove',
+      (
+        pointer: Phaser.Input.Pointer,
+        currentlyOver: Phaser.GameObjects.GameObject[]
+      ) => {
+        if (mapBlocked()) return;
+        if (pointer.isDown) {
+          game.onMapPointerMove(pointer);
+          return;
+        }
+        if (!shouldForward(pointer, currentlyOver)) return;
+        game.onMapPointerMove(pointer);
+      }
+    );
+    this.input.on(
+      'pointerup',
+      (
+        pointer: Phaser.Input.Pointer,
+        currentlyOver: Phaser.GameObjects.GameObject[]
+      ) => {
+        if (!shouldForward(pointer, currentlyOver)) return;
+        game.onMapPointerUp(pointer);
+      }
+    );
+  }
+
   private presentStartModal(payload: StartGamePromptPayload): void {
     if (this.startGameOverlay.isVisible()) return;
     this.startGameUiActive = true;
     this.setGameplayHudVisible(false);
+    const game = this.scene.get('GameScene') as GameScene;
+    game?.setKeyboardBlockedByUi(true);
     this.startGameOverlay.show(payload);
   }
 
@@ -715,17 +870,24 @@ export class UIScene extends Phaser.Scene {
       const go = child as Phaser.GameObjects.GameObject &
         Phaser.GameObjects.Components.Depth &
         Phaser.GameObjects.Components.Visible;
+      if (go === this.raidBanner) continue;
       if (go.depth >= 997) {
         go.setVisible(visible);
       }
     }
+    if (!visible) {
+      this.setRaidBanner(null);
+    }
   }
 
   private setGameOverUi(active: boolean, payload?: GameOverPayload): void {
+    const game = this.scene.get('GameScene') as GameScene;
     if (active) {
       if (!payload || this.gameOverUiActive) return;
       this.startGameUiActive = false;
       this.startGameOverlay.hide();
+      this.setCampaignVictoryUi(false);
+      game?.setKeyboardBlockedByUi(true);
       this.gameOverUiActive = true;
       this.gameOverOverlay.show(payload);
       return;
@@ -733,6 +895,29 @@ export class UIScene extends Phaser.Scene {
     if (!this.gameOverUiActive) return;
     this.gameOverUiActive = false;
     this.gameOverOverlay.hide();
+    game?.setKeyboardBlockedByUi(false);
+  }
+
+  private setCampaignVictoryUi(
+    active: boolean,
+    payload?: CampaignCompletePayload
+  ): void {
+    const game = this.scene.get('GameScene') as GameScene;
+    if (active) {
+      if (!payload || this.campaignVictoryUiActive) return;
+      this.startGameUiActive = false;
+      this.startGameOverlay.hide();
+      this.gameOverUiActive = false;
+      this.gameOverOverlay.hide();
+      game?.setKeyboardBlockedByUi(true);
+      this.campaignVictoryUiActive = true;
+      this.campaignVictoryOverlay.show(payload);
+      return;
+    }
+    if (!this.campaignVictoryUiActive) return;
+    this.campaignVictoryUiActive = false;
+    this.campaignVictoryOverlay.hide();
+    game?.setKeyboardBlockedByUi(false);
   }
 
   private setupZoomSlider(game: GameScene): void {
@@ -806,7 +991,6 @@ export class UIScene extends Phaser.Scene {
     if (!this.objectiveShown) {
       this.objectiveShown = true;
       this.objectiveFullText = `Objective: discover ${data.poisTotal} sites · survive raids · raise reputation to 70`;
-      this.showObjectiveToast(this.objectiveFullText);
     }
 
     const gold = Math.floor(data.resources.gold);
@@ -817,7 +1001,6 @@ export class UIScene extends Phaser.Scene {
       this.debugStripText.setY(footerY(this.scale.height) - 14);
     }
     this.paintZoomFill(zoomToSliderValue(data.zoomLevel));
-    this.popText.setText('');
     const tier = reputationTierLines(data.reputation);
     this.repTierText.setText(`${tier.line1}\n${tier.line2}`);
     const slotParts = [
@@ -840,51 +1023,84 @@ export class UIScene extends Phaser.Scene {
     const active = activeAll.filter((n) => !n.homeTowerId);
     const dormant = data.npcs.filter((n) => n.alive && !n.isActive);
     if (activeAll.length > 0) {
-      const selected = data.selectedHeroId
-        ? activeAll.find((n) => n.id === data.selectedHeroId)
-        : undefined;
-      const featured = selected ?? active[0] ?? activeAll[0];
-      this.updateNpcCard(featured);
       const guardCount = data.npcs.filter(
         (n) => n.alive && n.isActive && n.homeTowerId
       ).length;
-      const others = active.filter((h) => h.id !== featured.id);
-      const extra = [
-        ...others.map((h) => `• ${h.name}`),
-        ...(guardCount > 0
-          ? [`• ${guardCount} guard${guardCount > 1 ? 's' : ''} posted`]
-          : []),
-        ...dormant.map((h) => `○ ${h.name}`),
-      ];
-      const maxLines = 3;
-      const shown = extra.slice(0, maxLines);
-      if (extra.length > maxLines) {
-        shown.push(`+${extra.length - maxLines} more`);
+
+      if (data.selectedUnit) {
+        this.setHeroPortraitShown(true);
+        this.layoutHeroCardText(true);
+        this.updateUnitCard(data.selectedUnit);
+        const skipNpcId =
+          data.selectedUnit.kind === 'npc' ? data.selectedUnit.id : null;
+        const others = active.filter((h) => h.id !== skipNpcId);
+        const extra = [
+          ...others.map((h) => `• ${h.name}`),
+          ...(guardCount > 0
+            ? [`• ${guardCount} guard${guardCount > 1 ? 's' : ''} posted`]
+            : []),
+          ...dormant.map((h) => `○ ${h.name}`),
+        ];
+        const maxLines = 3;
+        const shown = extra.slice(0, maxLines);
+        if (extra.length > maxLines) {
+          shown.push(`+${extra.length - maxLines} more`);
+        }
+        this.heroListText.setText(shown.join('\n'));
+      } else {
+        this.setHeroPortraitShown(false);
+        this.layoutHeroCardText(false);
+        this.npcNameText.setText('Party');
+        this.npcStatusText.setText('Click a unit on the map to inspect');
+        this.npcStatsText.setText('');
+        const roster = [
+          ...active.map((h) => `• ${h.name}`),
+          ...(guardCount > 0
+            ? [`• ${guardCount} guard${guardCount > 1 ? 's' : ''} posted`]
+            : []),
+          ...dormant.map((h) => `○ ${h.name}`),
+        ];
+        const maxLines = 4;
+        const shown = roster.slice(0, maxLines);
+        if (roster.length > maxLines) {
+          shown.push(`+${roster.length - maxLines} more`);
+        }
+        this.heroListText.setText(shown.join('\n'));
       }
-      this.heroListText.setText(shown.join('\n'));
     } else if (dormant.length > 0) {
-      this.npcPortrait.setVisible(false);
+      this.setHeroPortraitShown(false);
+      this.layoutHeroCardText(false);
       this.npcNameText.setText('Heroes await prestige');
       this.npcStatusText.setText(`${dormant.length} recruited, not yet visible`);
       this.npcStatsText.setText(`Raise rep to ${data.nextPrestige ?? 30}`);
       this.heroListText.setText(dormant.map((h) => `○ ${h.name} (${h.class})`).join('\n'));
     } else {
-      this.npcPortrait.setVisible(false);
+      this.setHeroPortraitShown(false);
+      this.layoutHeroCardText(false);
       this.npcNameText.setText('No heroes yet');
       this.npcStatusText.setText(`Build a guild hall (${data.guildBuildCost}g)`);
       this.npcStatsText.setText('');
       this.heroListText.setText('');
     }
 
-    if (data.raidTelegraphing && !data.raidActive) {
-      const line = `⚠ ${data.raidName ?? 'Raid'} — major assault · ${data.raidFront ?? '?'}`;
-      this.setRaidBanner(line, 'warn', false);
-    } else if (data.raidActive) {
-      const kind = data.raidIsMajor ? 'MAJOR' : 'Skirmish';
-      const line = `⚔ ${data.raidName ?? 'Raid'} — ${kind} · ${data.enemyCount} foes · ${data.raidFront ?? '?'}`;
-      this.setRaidBanner(line, 'danger', true);
-    } else {
-      this.dismissRaidBanner();
+    const raidKey = raidBannerKey(data);
+    if (!raidKey) {
+      this.raidBannerAutoHiddenKey = null;
+    }
+    const raidView = this.raidBannerCtrl.resolve(data);
+    if (
+      raidView &&
+      raidKey &&
+      raidKey !== this.raidBannerAutoHiddenKey
+    ) {
+      this.lastRaidBannerKey = raidKey;
+      this.setRaidBanner(
+        raidView.text,
+        raidView.severity,
+        raidView.persistWhileRaid
+      );
+    } else if (!raidView || raidKey === this.raidBannerAutoHiddenKey) {
+      this.setRaidBanner(null);
     }
 
     this.activePlacementMode = data.placementMode;
@@ -895,12 +1111,16 @@ export class UIScene extends Phaser.Scene {
       this.hideModeChip();
     }
 
-    this.refreshSelectionPanel(
-      data.selectedBuilding,
-      data.selectedTower,
-      data.selectedTile?.x,
-      data.selectedTile?.y
-    );
+    if (data.selectedUnit) {
+      this.setMapInspectVisible(false);
+    } else {
+      this.setMapInspectVisible(true);
+      this.refreshSelectionPanel(
+        data.selectedBuilding,
+        data.selectedTower,
+        data.selectedTileInfo
+      );
+    }
     this.refreshToolbarAfford(data);
 
     if (data.autopilotEnabled !== this.autopilotOn) {
@@ -908,24 +1128,44 @@ export class UIScene extends Phaser.Scene {
       this.refreshAutopilotCheckbox();
     }
 
-    if (
-      data.placementMode === 'none' &&
-      !data.raidActive &&
-      !data.raidTelegraphing &&
-      !data.autopilotEnabled
-    ) {
-      this.hintText
-        .setText(
-          `Guild ${data.guildBuildCost}g · Tower ${data.towerCost}g · Esc cancel · F9 debug`
-        )
-        .setAlpha(1);
-    } else if (data.autopilotEnabled && data.placementMode === 'none') {
+    if (data.placementMode === 'none') {
+      this.applyHintDisplay();
+    }
+  }
+
+  private notify(message: string, durationMs?: number): void {
+    this.toastQueue.enqueue(
+      message,
+      durationMs ?? 4500,
+      this.time.now
+    );
+    this.applyHintDisplay();
+  }
+
+  private dismissToolNotifications(): void {
+    if (this.toastQueue.isActive(this.time.now)) {
+      this.toastQueue.dismiss(this.time.now);
+    }
+    this.dismissObjectiveToast();
+    this.applyHintDisplay();
+  }
+
+  private dismissObjectiveToast(): void {
+    this.tweens.killTweensOf(this.objectiveText);
+    this.objectiveText.setAlpha(0);
+    this.objectiveHelpBtn.setAlpha(0.75);
+  }
+
+  private applyHintDisplay(): void {
+    const now = this.time.now;
+    const toastActive = this.toastQueue.isActive(now);
+    const text = toastActive
+      ? `${this.toastQueue.getDisplayText(now)} · click to dismiss`
+      : '';
+    this.hintText.setText(text);
+    this.hintText.setAlpha(text ? 1 : 0);
+    if (!text) {
       this.resetHintPosition();
-      this.hintText
-        .setText('Autopilot: placing towers & guild halls')
-        .setAlpha(0.6);
-    } else if (!data.autopilotEnabled && data.placementMode === 'none') {
-      this.refreshAutopilotHint(data);
     }
   }
 
@@ -936,43 +1176,20 @@ export class UIScene extends Phaser.Scene {
   }
 
   private resetHintPosition(): void {
-    this.hintText.setY(TOOL_PANEL.y + TOOLS.autopilotHintY).setAlpha(0.6);
+    this.hintText.setY(TOOL_PANEL.y + TOOLS.autopilotHintY);
   }
 
-  private showPanelHint(message: string, localY: number): void {
-    this.hintText.setText(message);
-    this.hintText.setY(TOOL_PANEL.y + localY);
+  private showPanelHint(message: string, _localY: number): void {
+    this.notify(message);
   }
 
   private toggleObjectiveHelp(): void {
     if (this.objectiveText.alpha > 0.5) {
-      this.tweens.add({ targets: this.objectiveText, alpha: 0, duration: 200 });
+      this.dismissObjectiveToast();
       return;
     }
     this.objectiveText.setText(this.objectiveFullText);
     this.tweens.add({ targets: this.objectiveText, alpha: 0.85, duration: 200 });
-  }
-
-  private showObjectiveToast(message: string): void {
-    this.objectiveText.setText(message);
-    this.objectiveHelpBtn.setAlpha(0);
-    this.tweens.add({
-      targets: this.objectiveText,
-      alpha: 0.9,
-      duration: 400,
-      onComplete: () => {
-        this.time.delayedCall(8000, () => {
-          this.tweens.add({
-            targets: this.objectiveText,
-            alpha: 0,
-            duration: 500,
-            onComplete: () => {
-              this.objectiveHelpBtn.setAlpha(0.75);
-            },
-          });
-        });
-      },
-    });
   }
 
   private applyResponsiveLayout(): void {
@@ -982,7 +1199,6 @@ export class UIScene extends Phaser.Scene {
     const z = ZOOM_SLIDER;
     const hud = topHudLayout(w);
     const zoom = layoutZoomSlider(w, h);
-    this.paintSideChrome(w, h);
     this.raidBanner.setPosition(hud.cx, hud.raidY);
     if (this.modeChip.visible) {
       this.modeChip.setPosition(hud.cx, MODE_CHIP.y);
@@ -996,9 +1212,13 @@ export class UIScene extends Phaser.Scene {
     this.footerHelpText.setY(fy + 4);
     this.bottomChrome.clear();
     this.bottomChrome.fillStyle(0x12182a, 0.94);
-    this.bottomChrome.fillRect(0, zoom.y - 18, w, h - zoom.y + 18);
+    this.bottomChrome.fillRect(0, zoom.dividerY, w, h - zoom.dividerY);
     this.bottomChrome.lineStyle(1, 0x2d3a4f, 0.6);
-    this.bottomChrome.lineBetween(0, zoom.y - 18, w, zoom.y - 18);
+    this.bottomChrome.lineBetween(0, zoom.dividerY, w, zoom.dividerY);
+
+    const game = this.scene.get('GameScene') as GameScene | undefined;
+    game?.relayoutMap();
+    primeSceneTexts(this);
   }
 
   private layoutTopCenterTexts(
@@ -1020,13 +1240,19 @@ export class UIScene extends Phaser.Scene {
     const btnX = px + TOOL_PANEL.pad;
 
     this.toolPanelGfx.clear();
-    this.toolPanelGfx.fillStyle(0x16213e, 0.98);
+    this.toolPanelGfx.fillStyle(0x16213e, 1);
     this.toolPanelGfx.fillRoundedRect(px, py, TOOL_PANEL.w, TOOL_PANEL.h, 8);
     this.toolPanelGfx.lineStyle(1, 0x2d3a4f, 0.8);
     this.toolPanelGfx.strokeRoundedRect(px, py, TOOL_PANEL.w, TOOL_PANEL.h, 8);
 
-    for (const label of this.toolSectionLabels) {
-      label.setX(btnX);
+    const sectionHeaderYs = [
+      TOOLS.sectionHeaderY,
+      TOOLS.hireHeaderY,
+      TOOLS.buildHeaderY,
+      TOOLS.autoHeaderY,
+    ];
+    for (let i = 0; i < this.toolSectionLabels.length; i++) {
+      this.toolSectionLabels[i].setPosition(btnX, py + sectionHeaderYs[i]);
     }
 
     for (const btn of this.buttons) {
@@ -1048,23 +1274,6 @@ export class UIScene extends Phaser.Scene {
     );
     this.hintText.setX(btnX + 8);
     this.hintText.setY(py + TOOLS.autopilotHintY);
-  }
-
-  private paintSideChrome(screenW: number, screenH: number): void {
-    this.sideChrome.clear();
-    this.sideChrome.fillStyle(0x16213e, 1);
-    for (const g of mapGutterRects(screenW, screenH)) {
-      this.sideChrome.fillRect(g.x, g.y, g.w, g.h);
-    }
-    const vp = mapViewportInsets(screenW, screenH);
-    this.sideChrome.lineStyle(1, 0x2d3a4f, 0.55);
-    if (vp.left > 0) {
-      this.sideChrome.lineBetween(vp.left, 0, vp.left, screenH);
-    }
-    if (vp.right > 0) {
-      const rx = screenW - vp.right;
-      this.sideChrome.lineBetween(rx, 0, rx, screenH);
-    }
   }
 
   private paintTopHudStrip(hud: ReturnType<typeof topHudLayout>): void {
@@ -1159,19 +1368,11 @@ export class UIScene extends Phaser.Scene {
     this.threatGfx.setAlpha(1);
   }
 
-  private refreshAutopilotHint(data: SimUpdatePayload): void {
-    if (data.houseCount < 1) {
-      this.hintText.setText('Autopilot needs a house — build housing first');
-      return;
-    }
-    this.hintText.setText('Autopilot off — check box to auto-place towers & halls');
-  }
-
   private toggleAutopilot(game: GameScene): void {
     this.autopilotOn = !this.autopilotOn;
     this.refreshAutopilotCheckbox();
     game.events.emit(GAME_EVENTS.autopilotToggle, this.autopilotOn);
-    this.hintText.setText(
+    this.notify(
       this.autopilotOn
         ? 'Autopilot on — optimal towers & guilds'
         : 'Autopilot off'
@@ -1194,7 +1395,7 @@ export class UIScene extends Phaser.Scene {
 
   private drawPanel(x: number, y: number, w: number, h: number) {
     const g = this.add.graphics();
-    g.fillStyle(0x16213e, 0.98);
+    g.fillStyle(0x16213e, 1);
     g.fillRoundedRect(x, y, w, h, 8);
     g.lineStyle(1, 0x2d3a4f, 0.8);
     g.strokeRoundedRect(x, y, w, h, 8);
@@ -1214,24 +1415,56 @@ export class UIScene extends Phaser.Scene {
     this.repLabel.setText(`★ Reputation ${Math.round(value)}/100`);
   }
 
-  private updateNpcCard(npc: SimUpdatePayload['npcs'][0]): void {
-    const key = ensurePortraitTexture(this.textures, npc.name, npc.class);
-    this.npcPortrait.setTexture(key).setVisible(true).clearTint();
-    this.npcNameText.setText(`${npc.name} · ${npc.class}`);
-    const behavior = npc.behavior as NpcBehavior;
-    let color = BEHAVIOR_COLORS[behavior] ?? '#adb5bd';
-    if (
-      behavior === 'idle' ||
-      npc.behaviorLabel.toLowerCase() === 'idle'
-    ) {
-      color = BEHAVIOR_COLORS.idle;
+  private setHeroPortraitShown(visible: boolean): void {
+    this.heroCardBg.setVisible(visible);
+    this.heroCardBg.setActive(visible);
+    this.npcPortrait.setVisible(visible);
+    this.npcPortrait.setActive(visible);
+    if (visible) {
+      this.npcPortrait.setAlpha(1);
+      this.npcPortrait.setPosition(
+        STATUS.heroPortraitPad + STATUS.heroPortraitSize / 2,
+        STATUS.heroPortraitSize / 2
+      );
+      this.npcPortrait.setDisplaySize(
+        STATUS.heroPortraitSize,
+        STATUS.heroPortraitSize
+      );
+    } else {
+      this.npcPortrait.setAlpha(0);
+      this.npcPortrait.setDisplaySize(0, 0);
+      this.npcPortrait.setPosition(0, 0);
     }
-    if (npc.hp / npc.maxHp < 0.35) color = '#ef476f';
-    this.npcStatusText.setText(npc.behaviorLabel);
-    this.npcStatusText.setColor(color);
-    const hpPct = npc.maxHp > 0 ? npc.hp / npc.maxHp : 1;
-    const hpColor = hpPct < 0.35 ? '#ef476f' : hpPct < 0.6 ? '#e9c46a' : '#a8dadc';
-    this.npcStatsText.setText(`HP ${Math.ceil(npc.hp)}/${npc.maxHp}`);
+  }
+
+  /** Portrait shown: text beside image; otherwise align with other status lines. */
+  private layoutHeroCardText(withPortrait: boolean): void {
+    const textX = withPortrait ? STATUS.heroTextX : 0;
+    const wrapW = withPortrait
+      ? STATUS.contentW - STATUS.heroTextX
+      : STATUS.contentW;
+    this.npcNameText.setX(textX);
+    this.npcStatusText.setX(textX);
+    this.npcStatsText.setX(textX);
+    this.npcStatsText.setWordWrapWidth(wrapW, true);
+  }
+
+  private updateUnitCard(unit: SelectedUnitCard): void {
+    if (unit.portraitKey) {
+      this.npcPortrait.setTexture(unit.portraitKey).clearTint();
+    } else {
+      const key = ensurePlaceholderPortrait(this.textures);
+      this.npcPortrait
+        .setTexture(key)
+        .setTint(unit.portraitTint ?? 0xffffff);
+    }
+    this.npcNameText.setText(unit.titleLine);
+    this.npcStatusText.setText(unit.statusLabel);
+    this.npcStatusText.setColor(unit.statusColor);
+    const hpPct = unit.maxHp > 0 ? unit.hp / unit.maxHp : 1;
+    const hpColor =
+      hpPct < 0.35 ? '#ef476f' : hpPct < 0.6 ? '#e9c46a' : '#a8dadc';
+    this.npcStatsText.setText(unit.statLines.join('\n'));
     this.npcStatsText.setColor(hpColor);
   }
 
@@ -1285,73 +1518,28 @@ export class UIScene extends Phaser.Scene {
     this.memorialText.setText(`Memorial:\n${lines.join('\n')}`);
   }
 
-  private refreshSelectionPanel(
-    building: SelectedBuildingInfo | null | undefined,
-    tower: SelectedTowerInfo | null | undefined,
-    tileX?: number,
-    tileY?: number
-  ): void {
-    this.paintStatsEventDivider();
-    this.paintSelectionDivider();
-    const x = STATUS_PANEL.x + STATUS_PANEL.pad;
-    const barY = STATUS.buildingHpBarY;
-
-    if (tower) {
-    this.buildingTitleText.setText(`${tower.label}`);
-      if (
-        tower.defenderHp !== null &&
-        tower.defenderMaxHp !== null &&
-        tower.defenderMaxHp > 0
-      ) {
-        const pct = tower.defenderHp / tower.defenderMaxHp;
-        const hpColor =
-          pct > 0.6 ? 0x06d6a0 : pct > 0.35 ? 0xe9c46a : 0xef476f;
-        this.buildingHpBar.clear();
-        this.buildingHpBar.fillStyle(0x2d3a4f, 1);
-        this.buildingHpBar.fillRoundedRect(
-          x,
-          barY,
-          STATUS.repBarW,
-          STATUS.buildingHpBarH,
-          3
-        );
-        this.buildingHpBar.fillStyle(hpColor, 1);
-        this.buildingHpBar.fillRoundedRect(
-          x,
-          barY,
-          STATUS.repBarW * pct,
-          STATUS.buildingHpBarH,
-          3
-        );
-      } else {
-        this.buildingHpBar.clear();
-      }
-      this.buildingDetailText.setText(tower.detailLines.join('\n'));
-      return;
-    }
-
-    if (!building) {
-      if (tileX !== undefined && tileY !== undefined) {
-        this.buildingTitleText.setText('');
-        this.buildingDetailText.setText('');
-      } else {
-        this.buildingTitleText.setText('Click map to inspect');
-        this.buildingDetailText.setText('View health, tax, and upgrades');
-      }
+  private setBuildingHpBarVisible(visible: boolean): void {
+    this.buildingHpBar.setVisible(visible);
+    if (!visible) {
       this.buildingHpBar.clear();
+    }
+  }
+
+  private drawBuildingHpBar(
+    x: number,
+    barY: number,
+    hp: number,
+    maxHp: number
+  ): void {
+    this.buildingHpBar.clear();
+    if (maxHp <= 0) {
+      this.setBuildingHpBarVisible(false);
       return;
     }
-
-    const lv =
-      building.guildLevel !== null ? ` · Lv${building.guildLevel}` : '';
-    this.buildingTitleText.setText(
-      `${building.label}${lv} · HP ${Math.ceil(building.hp)}/${building.maxHp}`
-    );
-
-    const pct = building.maxHp > 0 ? building.hp / building.maxHp : 0;
+    const pct = Phaser.Math.Clamp(hp / maxHp, 0, 1);
     const hpColor =
       pct > 0.6 ? 0x06d6a0 : pct > 0.35 ? 0xe9c46a : 0xef476f;
-    this.buildingHpBar.clear();
+    this.setBuildingHpBarVisible(true);
     this.buildingHpBar.fillStyle(0x2d3a4f, 1);
     this.buildingHpBar.fillRoundedRect(
       x,
@@ -1361,14 +1549,87 @@ export class UIScene extends Phaser.Scene {
       3
     );
     this.buildingHpBar.fillStyle(hpColor, 1);
-    this.buildingHpBar.fillRoundedRect(
-      x,
-      barY,
-      STATUS.repBarW * pct,
-      STATUS.buildingHpBarH,
-      3
+    if (pct > 0) {
+      this.buildingHpBar.fillRoundedRect(
+        x,
+        barY,
+        STATUS.repBarW * pct,
+        STATUS.buildingHpBarH,
+        3
+      );
+    }
+  }
+
+  private refreshSelectionPanel(
+    building: SelectedBuildingInfo | null | undefined,
+    tower: SelectedTowerInfo | null | undefined,
+    tileInfo?: SelectedTileInfo | null
+  ): void {
+    this.paintStatsEventDivider();
+    this.paintSelectionDivider();
+    const x = STATUS_PANEL.x + STATUS_PANEL.pad;
+    const terrainLines = tileInfo?.detailLines ?? [];
+
+    if (tower) {
+      this.buildingTitleText.setText(`${tower.label}`);
+      const showGuardHp =
+        tower.defenderHp !== null &&
+        tower.defenderMaxHp !== null &&
+        tower.defenderMaxHp > 0;
+      if (showGuardHp) {
+        this.drawBuildingHpBar(
+          x,
+          STATUS.buildingHpBarY,
+          tower.defenderHp!,
+          tower.defenderMaxHp!
+        );
+        this.buildingDetailText.setY(STATUS.buildingDetailYWithHp);
+      } else {
+        this.setBuildingHpBarVisible(false);
+        this.buildingDetailText.setY(STATUS.buildingDetailY);
+      }
+      this.buildingDetailText.setText(
+        [...terrainLines, ...tower.detailLines].join('\n')
+      );
+      return;
+    }
+
+    if (!building) {
+      this.setBuildingHpBarVisible(false);
+      this.buildingDetailText.setY(STATUS.buildingDetailY);
+      if (tileInfo) {
+        this.buildingTitleText.setText(tileInfo.title);
+        this.buildingDetailText.setText(tileInfo.detailLines.join('\n'));
+      } else {
+        this.buildingTitleText.setText('Click map to inspect');
+        this.buildingDetailText.setText('');
+      }
+      return;
+    }
+
+    const lv =
+      building.guildLevel !== null ? ` · Lv${building.guildLevel}` : '';
+    const showHpBar = building.type !== 'graveyard';
+    this.buildingTitleText.setText(
+      showHpBar
+        ? `${building.label}${lv} · HP ${Math.ceil(building.hp)}/${building.maxHp}`
+        : `${building.label}${lv}`
     );
-    this.buildingDetailText.setText(building.detailLines.join('\n'));
+    if (showHpBar) {
+      this.drawBuildingHpBar(
+        x,
+        STATUS.buildingHpBarY,
+        building.hp,
+        building.maxHp
+      );
+      this.buildingDetailText.setY(STATUS.buildingDetailYWithHp);
+    } else {
+      this.setBuildingHpBarVisible(false);
+      this.buildingDetailText.setY(STATUS.buildingDetailY);
+    }
+    this.buildingDetailText.setText(
+      [...terrainLines, ...building.detailLines].join('\n')
+    );
   }
 
   private refreshToolbarAfford(data: SimUpdatePayload): void {
@@ -1585,7 +1846,13 @@ export class UIScene extends Phaser.Scene {
     this.modeChip.removeAll(true);
   }
 
-  private dismissRaidBanner(): void {
+  private dismissRaidBanner(userDismiss = false): void {
+    if (userDismiss) {
+      const key =
+        this.raidBannerCtrl.getVisibleKey() ?? this.lastRaidBannerKey;
+      this.raidBannerCtrl.dismiss(key);
+      this.raidBannerAutoHiddenKey = null;
+    }
     this.raidBannerTimer?.remove();
     this.raidBannerTimer = undefined;
     this.setRaidBanner(null);
@@ -1601,11 +1868,9 @@ export class UIScene extends Phaser.Scene {
     this.raidBannerTimer = undefined;
 
     if (!text) {
-      if (this.lastRaidBannerText !== '') {
-        this.lastRaidBannerText = '';
-        this.raidBanner.setVisible(false);
-        this.layoutTopCenterTexts(topHudLayout(this.scale.width), false);
-      }
+      this.lastRaidBannerText = '';
+      this.raidBanner.setVisible(false);
+      this.layoutTopCenterTexts(topHudLayout(this.scale.width), false);
       return;
     }
 
@@ -1629,9 +1894,12 @@ export class UIScene extends Phaser.Scene {
     }
 
     if (!persistWhileRaid) {
-      this.raidBannerTimer = this.time.delayedCall(8000, () =>
-        this.dismissRaidBanner()
-      );
+      this.raidBannerTimer = this.time.delayedCall(8000, () => {
+        this.raidBannerTimer = undefined;
+        this.raidBannerAutoHiddenKey =
+          this.raidBannerCtrl.getVisibleKey() ?? this.lastRaidBannerKey;
+        this.setRaidBanner(null);
+      });
     }
   }
 }

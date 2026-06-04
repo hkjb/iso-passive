@@ -5,10 +5,17 @@ import {
   TILE_WIDTH,
   TILE_HEIGHT,
   isoToScreen,
-  screenToIso,
   inMapBounds,
 } from '@/iso/coords';
+import { pickTileAtScreen } from '@/iso/tilePick';
 import { isoDepth } from '@/iso/depth';
+import {
+  drawHillMound,
+  drawMountainPeak,
+  drawRiverChannel,
+  drawSparseTree,
+  drawTreeVariant,
+} from '@/graphics/terrainDecor';
 import {
   ELEV_STEP,
   mixColor,
@@ -52,22 +59,14 @@ const TERRAIN_COLORS: Record<TerrainType, number> = {
   bridge: 0x8b7355,
   road: 0x9a8b72,
   grass: 0x5a9355,
+  beach: 0xd4b896,
   forest: 0x3a6b48,
-  hill: 0x8a8160,
-  mountain: 0x6f6a66,
+  hill: 0x7f9668,
+  mountain: 0x5a6270,
 };
 
-const TREE_TRUNK = 0x5b3b28;
-const TREE_CANOPY = 0x2f6b3c;
-const TREE_CANOPY_HI = 0x3f8a4e;
-const ROCK_COLOR = 0x9aa0a8;
-const ROCK_SHADE = 0x6b7178;
 const WATER_FOAM = 0x8fc7e6;
 const SHORE_SAND = 0xceb785;
-const MOUNTAIN_ROCK = 0x8d8782;
-const MOUNTAIN_SNOW = 0xeef2f5;
-const MAX_TERRAIN_ELEV = terrainElevation('mountain');
-
 export class MapSystem {
   private terrain: TerrainType[][] = [];
   private heights: number[][] | null = null;
@@ -82,6 +81,7 @@ export class MapSystem {
   private raidFrontTint?: Phaser.GameObjects.Graphics;
   private selectedTile: { x: number; y: number } | null = null;
   private hoverTile: { x: number; y: number } | null = null;
+  private hoverEmphasized = true;
   private tintPulse?: Phaser.Tweens.Tween;
 
   constructor(
@@ -100,14 +100,22 @@ export class MapSystem {
     this.edgeSpawnTiles = findEdgeSpawnTiles(terrain, this.townReachable);
     this.container = scene.add.container(0, 0);
     this.drawTerrain();
+    // Tile overlays live on the scene (not the terrain container) so depth can
+    // sit above units; the map container stays at default depth.
     this.highlight = scene.add.graphics();
     this.hoverHighlight = scene.add.graphics();
     this.placementPreview = scene.add.graphics();
     this.raidFrontTint = scene.add.graphics();
     this.container.add(this.raidFrontTint);
-    this.container.add(this.hoverHighlight);
-    this.container.add(this.highlight);
-    this.container.add(this.placementPreview);
+  }
+
+  /** Keep hover/selection/placement rings above sprites at this tile. */
+  private setOverlayDepth(
+    g: Phaser.GameObjects.Graphics,
+    tileX: number,
+    tileY: number
+  ): void {
+    g.setDepth(this.depthAt(tileX, tileY) + 28);
   }
 
   showRaidFrontTint(front: RaidFront, isMajor: boolean): void {
@@ -235,6 +243,7 @@ export class MapSystem {
     };
     const c = colors[validity];
     this.placementPreview.clear();
+    this.setOverlayDepth(this.placementPreview, tileX, tileY);
     const { x, y } = this.tileTopScreen(tileX, tileY);
     this.placementPreview.lineStyle(2, c.line, 0.9);
     this.placementPreview.fillStyle(c.fill, validity === 'valid' ? 0.28 : 0.15);
@@ -269,7 +278,13 @@ export class MapSystem {
   /** Elevation level for a tile (render-only); out-of-bounds reads as 0. */
   private elevationAt(tileX: number, tileY: number): number {
     if (!inMapBounds(tileX, tileY)) return 0;
-    return terrainElevation(this.terrain[tileY][tileX]);
+    const t = this.terrain[tileY][tileX];
+    if (t === 'river' && this.heights) {
+      const h = this.heights[tileY][tileX];
+      const rise = (h - this.seaLevel) / 0.38;
+      return Phaser.Math.Clamp(1 + rise * 2.4, 1, 3.5);
+    }
+    return terrainElevation(t);
   }
 
   /** Screen center of a tile's top face, accounting for elevation. */
@@ -362,9 +377,7 @@ export class MapSystem {
     // Land at the waterline gets a sandy beach tint so the shore reads as a
     // natural transition instead of a hard cliff dropped into the sea.
     if (
-      terrain !== 'water' &&
-      terrain !== 'deep_water' &&
-      terrain !== 'river' &&
+      terrain === 'grass' &&
       this.isShoreLand(tx, ty)
     ) {
       color = mixColor(color, SHORE_SAND, 0.45);
@@ -376,7 +389,10 @@ export class MapSystem {
       color = mixColor(color, 0x0f2233, 0.35);
     }
     if (terrain === 'river') {
-      color = mixColor(color, 0x4a90c2, 0.25);
+      color = mixColor(color, 0x3a7fad, 0.42);
+    }
+    if (terrain === 'beach') {
+      color = mixColor(SHORE_SAND, shadeColor(TERRAIN_COLORS.grass, variance), 0.35);
     }
     if (terrain === 'grass' && this.heights) {
       const h = this.heights[ty][tx];
@@ -387,7 +403,10 @@ export class MapSystem {
       }
     }
     if (terrain === 'hill') {
-      color = shadeColor(color, 0.94 + tileRand(tx, ty, 5) * 0.12);
+      color = mixColor(color, 0x9ab87a, 0.28 + tileRand(tx, ty, 5) * 0.12);
+    }
+    if (terrain === 'mountain') {
+      color = mixColor(color, 0x6b7280, 0.35);
     }
     g.fillStyle(color, 1);
     g.lineStyle(1, 0x000000, 0.12);
@@ -494,14 +513,15 @@ export class MapSystem {
         : 1 + Math.floor(tileRand(tx, ty, 2) * 2.5);
       for (let i = 0; i < count; i++) {
         const ox = (tileRand(tx, ty, 10 + i) - 0.5) * TILE_WIDTH * 0.5;
-        const oy = (tileRand(tx, ty, 20 + i) - 0.5) * TILE_HEIGHT * 0.4;
-        if (edge) this.drawSparseTree(g, cx + ox, topY + oy);
-        else this.drawTree(g, cx + ox, topY + oy);
+        if (edge) drawSparseTree(g, cx + ox, topY, tx, ty);
+        else drawTreeVariant(g, cx + ox, topY, tx, ty, edge);
       }
     } else if (terrain === 'hill') {
-      if (tileRand(tx, ty, 3) > 0.45) {
-        const ox = (tileRand(tx, ty, 11) - 0.5) * TILE_WIDTH * 0.4;
-        this.drawRock(g, cx + ox, topY + 2);
+      drawHillMound(g, cx, topY, tx, ty);
+    } else if (terrain === 'beach') {
+      if (tileRand(tx, ty, 4) > 0.55) {
+        g.fillStyle(SHORE_SAND, 0.35);
+        g.fillCircle(cx + (tileRand(tx, ty, 12) - 0.5) * 10, topY - 2, 2.5);
       }
     } else if (terrain === 'grass') {
       if (tileRand(tx, ty, 4) > 0.7) {
@@ -513,38 +533,19 @@ export class MapSystem {
         g.strokePath();
       }
     } else if (terrain === 'mountain') {
-      this.drawMountainPeak(g, tx, ty, cx, topY);
+      drawMountainPeak(g, tx, ty, cx, topY);
+    } else if (terrain === 'river') {
+      drawRiverChannel(
+        g,
+        tx,
+        ty,
+        cx,
+        topY,
+        this.terrain,
+        this.heights,
+        this.seaLevel
+      );
     }
-  }
-
-  private drawMountainPeak(
-    g: Phaser.GameObjects.Graphics,
-    tx: number,
-    ty: number,
-    cx: number,
-    topY: number
-  ): void {
-    const peakH = 20 + tileRand(tx, ty, 5) * 10;
-    const baseY = topY + 4;
-    const apexY = baseY - peakH;
-    const snowY = apexY + peakH * 0.42;
-    // Rock body.
-    g.fillStyle(shadeColor(MOUNTAIN_ROCK, 0.7), 1);
-    g.fillTriangle(cx - 11, baseY, cx + 11, baseY, cx + 2, apexY);
-    g.fillStyle(MOUNTAIN_ROCK, 1);
-    g.fillTriangle(cx - 11, baseY, cx + 4, baseY, cx - 2, apexY);
-    // Snow cap.
-    g.fillStyle(MOUNTAIN_SNOW, 1);
-    g.fillTriangle(cx - 4.5, snowY, cx + 6, snowY, cx + 2, apexY);
-  }
-
-  private drawTree(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-    g.fillStyle(TREE_TRUNK, 1);
-    g.fillRect(x - 1, y - 3, 2, 5);
-    g.fillStyle(TREE_CANOPY, 1);
-    g.fillTriangle(x - 5, y - 2, x + 5, y - 2, x, y - 14);
-    g.fillStyle(TREE_CANOPY_HI, 1);
-    g.fillTriangle(x - 3.5, y - 5, x + 3.5, y - 5, x, y - 14);
   }
 
   private countTerrainNeighbors(tx: number, ty: number, type: TerrainType): number {
@@ -561,30 +562,6 @@ export class MapSystem {
       if (this.terrain[ny][nx] === type) n++;
     }
     return n;
-  }
-
-  private drawSparseTree(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-    g.fillStyle(TREE_TRUNK, 1);
-    g.fillRect(x - 1, y - 2, 2, 4);
-    g.fillStyle(0x4a8a58, 1);
-    g.fillCircle(x, y - 5, 4);
-    g.fillStyle(0x5fa06e, 0.9);
-    g.fillCircle(x - 2, y - 4, 2.5);
-  }
-
-  private drawRock(g: Phaser.GameObjects.Graphics, x: number, y: number): void {
-    g.fillStyle(ROCK_SHADE, 1);
-    g.lineStyle(1, 0x5c636a, 0.7);
-    g.beginPath();
-    g.moveTo(x - 6, y + 1);
-    g.lineTo(x - 2, y - 7);
-    g.lineTo(x + 5, y - 4);
-    g.lineTo(x + 4, y + 2);
-    g.closePath();
-    g.fillPath();
-    g.strokePath();
-    g.fillStyle(ROCK_COLOR, 1);
-    g.fillTriangle(x - 4, y, x + 1, y, x - 1, y - 5);
   }
 
   private drawDiamond(
@@ -609,14 +586,25 @@ export class MapSystem {
    * tower, hero, enemy…). Kept separate from the selection highlight so hovering
    * never disturbs the current selection.
    */
-  setHoverTile(tileX: number, tileY: number): void {
-    if (this.hoverTile?.x === tileX && this.hoverTile?.y === tileY) return;
+  setHoverTile(tileX: number, tileY: number, emphasized = true): void {
+    if (
+      this.hoverTile?.x === tileX &&
+      this.hoverTile?.y === tileY &&
+      this.hoverEmphasized === emphasized
+    ) {
+      return;
+    }
     this.hoverTile = { x: tileX, y: tileY };
+    this.hoverEmphasized = emphasized;
     if (!this.hoverHighlight) return;
     this.hoverHighlight.clear();
     if (!inMapBounds(tileX, tileY)) return;
+    this.setOverlayDepth(this.hoverHighlight, tileX, tileY);
     const { x, y } = this.tileTopScreen(tileX, tileY);
-    this.hoverHighlight.lineStyle(1, 0xadb5bd, 0.65);
+    const line = emphasized ? 0xc9e4ff : 0x8a9bb0;
+    const alpha = emphasized ? 0.9 : 0.45;
+    const width = emphasized ? 2 : 1;
+    this.hoverHighlight.lineStyle(width, line, alpha);
     this.drawDiamond(this.hoverHighlight, x, y, TILE_WIDTH, TILE_HEIGHT);
     this.hoverHighlight.strokePath();
   }
@@ -630,6 +618,7 @@ export class MapSystem {
   private drawHighlight(tileX: number, tileY: number, isBuilding: boolean): void {
     if (!this.highlight) return;
     this.highlight.clear();
+    this.setOverlayDepth(this.highlight, tileX, tileY);
     const { x, y } = this.tileTopScreen(tileX, tileY);
     const line = isBuilding ? 0x06d6a0 : 0xffd166;
     const fill = isBuilding ? 0x06d6a0 : 0xffd166;
@@ -646,38 +635,27 @@ export class MapSystem {
   }
 
   /**
-   * Screen position for an entity at tile coordinates, where the visual center
-   * of cell (tx,ty) is the cell-center coordinate (tx+0.5, ty+0.5). Lands the
-   * entity on the diamond's middle (elevation-aware) instead of its front
-   * corner, so mobile units, buildings, and decals all share one anchor.
+   * Screen position for an entity at tile coordinates. Integer tile indices use
+   * the diamond center (same anchor as terrain). Elevation is applied so sprites
+   * sit on the raised top face.
    */
   /**
-   * Screen point → tile, accounting for the fact that diamonds are drawn
-   * centered on `isoToScreen` and raised by elevation. We test elevation
-   * levels tallest-first and accept the first whose terrain elevation matches,
-   * so clicking a raised tile's top selects that tile (not the valley behind
-   * it). Rounding (not flooring) is correct because the integer tile maps to
-   * the diamond's center.
+   * Screen point → tile. Tests nearby cells using each tile's actual raised
+   * diamond (including river grade). Highest matching elevation wins overlaps.
    */
   screenToTile(screenX: number, screenY: number): { x: number; y: number } {
-    let fallback = { x: 0, y: 0 };
-    for (let e = MAX_TERRAIN_ELEV; e >= 0; e--) {
-      const iso = screenToIso(screenX, screenY + e * ELEV_STEP);
-      const tx = Math.round(iso.x);
-      const ty = Math.round(iso.y);
-      if (e === 0) fallback = { x: tx, y: ty };
-      if (!inMapBounds(tx, ty)) continue;
-      if (terrainElevation(this.terrain[ty][tx]) === e) {
-        return { x: tx, y: ty };
-      }
-    }
-    return fallback;
+    return pickTileAtScreen(screenX, screenY, {
+      mapWidth: MAP_WIDTH,
+      mapHeight: MAP_HEIGHT,
+      elevStep: ELEV_STEP,
+      elevationAt: (tx, ty) => this.elevationAt(tx, ty),
+    });
   }
 
   worldPositionAt(tileX: number, tileY: number): { x: number; y: number } {
     const p = isoToScreen(tileX, tileY);
     const elev = this.elevationAt(Math.floor(tileX), Math.floor(tileY));
-    return { x: p.x, y: p.y - TILE_HEIGHT / 2 - elev * ELEV_STEP };
+    return { x: p.x, y: p.y - elev * ELEV_STEP };
   }
 
   getContainer(): Phaser.GameObjects.Container {

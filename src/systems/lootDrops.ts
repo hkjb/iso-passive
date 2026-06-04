@@ -1,4 +1,8 @@
 import Phaser from 'phaser';
+import {
+  createWorldLabel,
+  syncContainerLabels,
+} from '@/graphics/textQuality';
 import type { MapSystem } from './map';
 import type { Resources } from '@/simulation/resources';
 
@@ -26,8 +30,8 @@ export class LootDropSystem {
   spawn(tileX: number, tileY: number, gold: number): void {
     const drop: LootDrop = {
       id: `loot_${++lootCounter}`,
-      tileX: tileX + 0.5,
-      tileY: tileY + 0.5,
+      tileX,
+      tileY,
       gold,
     };
     this.drops.push(drop);
@@ -68,6 +72,12 @@ export class LootDropSystem {
     const amount = drop.gold;
     this.removeDrop(drop.id);
     return amount;
+  }
+
+  syncWorldLabels(cameraZoom: number): void {
+    for (const container of this.sprites.values()) {
+      syncContainerLabels(container, cameraZoom);
+    }
   }
 
   private removeDrop(id: string): void {

@@ -1,4 +1,8 @@
 import Phaser from 'phaser';
+import {
+  createWorldLabel,
+  syncContainerLabels,
+} from '@/graphics/textQuality';
 import type { MapSystem } from './map';
 import type { WorldPoi } from '@/world/poi';
 import { POI_MAP_TAGS } from '@/world/poi';
@@ -55,7 +59,7 @@ export class PoiSystem {
   }
 
   private renderPoi(poi: WorldPoi): void {
-    const pos = this.map.worldPositionAt(poi.tileX + 0.5, poi.tileY + 0.5);
+    const pos = this.map.worldPositionAt(poi.tileX, poi.tileY);
     const container = this.scene.add.container(pos.x, pos.y);
     const discovered = poi.discovered;
     const marker = this.scene.add.graphics();
@@ -84,18 +88,29 @@ export class PoiSystem {
       marker.fillStyle(0xe9c46a, 1);
       marker.fillTriangle(0, -14, -4, -8, 4, -8);
     }
-    const label = this.scene.add
-      .text(0, -22, discovered ? POI_MAP_TAGS[poi.kind] : '?', {
+    const label = createWorldLabel(
+      this.scene,
+      0,
+      -22,
+      discovered ? POI_MAP_TAGS[poi.kind] : '?',
+      {
         fontSize: '9px',
         color: discovered ? '#f8f9fa' : '#e9c46a',
-        fontStyle: 'bold',
-      })
+        strokeThickness: discovered ? 2 : 0,
+      }
+    )
       .setOrigin(0.5, 1)
       .setAlpha(discovered ? 0.75 : 0.9);
     container.add([marker, label]);
     container.setAlpha(discovered ? 1 : 0.95);
     container.setDepth(this.map.depthAt(poi.tileX, poi.tileY) + 2);
     this.sprites.set(poi.id, container);
+  }
+
+  syncWorldLabels(cameraZoom: number): void {
+    for (const container of this.sprites.values()) {
+      syncContainerLabels(container, cameraZoom);
+    }
   }
 
   clear(): void {

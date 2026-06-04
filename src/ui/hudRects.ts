@@ -12,15 +12,17 @@ import {
   layoutZoomSlider,
   type UiRect,
 } from './layout';
+import { toolPanelX } from './mapViewport';
 
 /** Regions that block map pointer input — single source of truth. */
 export function getInputBlockingHudRects(
   includeModeChip = true,
-  gameHeight?: number
+  gameHeight?: number,
+  screenW = SCREEN_W
 ): UiRect[] {
   const gh = gameHeight ?? FOOTER.y + FOOTER.h;
   const fy = footerY(gh);
-  const zoom = layoutZoomSlider(SCREEN_W, gh);
+  const zoom = layoutZoomSlider(screenW, gh);
   const rects: UiRect[] = [
     {
       id: 'status-panel',
@@ -31,7 +33,7 @@ export function getInputBlockingHudRects(
     },
     {
       id: 'tool-panel',
-      x: TOOL_PANEL.x,
+      x: toolPanelX(screenW),
       y: TOOL_PANEL.y,
       w: TOOL_PANEL.w,
       h: TOOL_PANEL.h,
@@ -53,9 +55,9 @@ export function getInputBlockingHudRects(
     {
       id: 'zoom-slider',
       x: zoom.x,
-      y: zoom.y - 12,
+      y: zoom.dividerY,
       w: ZOOM_SLIDER.w,
-      h: ZOOM_SLIDER.h + 14,
+      h: zoom.y + ZOOM_SLIDER.h - zoom.dividerY + 4,
     },
   ];
 
@@ -119,14 +121,14 @@ export function getDefaultHudRects(includeModeChip = false): UiRect[] {
       x: sx,
       y: STATUS.repTierY,
       w: STATUS.contentW,
-      h: STATUS.slotLineY + 14 - STATUS.repTierY,
+      h: STATUS.repMoraleDividerY - STATUS.repTierY,
     },
     {
       id: 'morale-block',
       x: sx,
       y: STATUS.moraleLabelY,
       w: STATUS.contentW,
-      h: STATUS.moraleBarY + STATUS.moraleBarH - STATUS.moraleLabelY + 4,
+      h: STATUS.moraleBarY + STATUS.moraleBarH - STATUS.moraleLabelY + 10,
     },
     {
       id: 'event-log',
@@ -170,9 +172,9 @@ export function getDefaultHudRects(includeModeChip = false): UiRect[] {
     {
       id: 'hint-box',
       x: TOOL_PANEL.x + TOOL_PANEL.pad,
-      y: TOOLS.hintY,
+      y: TOOL_PANEL.y + TOOLS.autopilotHintY,
       w: TOOLS.hintW,
-      h: 36,
+      h: 28,
     },
     {
       id: 'btn-explore',

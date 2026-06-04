@@ -7,12 +7,15 @@ import {
   type GuildHallType,
 } from '@/simulation/guildHalls';
 import {
+  addBarracksArt,
   addCastleArt,
   addFarmArt,
   addGraveyardArt,
   addHouseArt,
+  addMarketArt,
   SETTLEMENT,
 } from '@/graphics/settlementArt';
+import { createWorldLabel, syncContainerLabels } from '@/graphics/textQuality';
 import type { CombatVfx } from './combatVfx';
 import type { MapSystem } from './map';
 
@@ -40,14 +43,6 @@ const BUILDING_SIZE: Record<BuildingType, { w: number; h: number }> = {
   graveyard: { w: 34, h: 24 },
 };
 
-const LABEL_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
-  fontSize: '10px',
-  color: '#f1faee',
-  fontStyle: 'bold',
-  stroke: '#22223b',
-  strokeThickness: 2,
-};
-
 export class BuildingSystem {
   private sprites = new Map<string, Phaser.GameObjects.Container>();
   private nameTags = new Map<string, Phaser.GameObjects.Text>();
@@ -71,21 +66,25 @@ export class BuildingSystem {
   }
 
   spawn(building: Building, animate = false): void {
-    const pos = this.map.worldPositionAt(
-      building.tileX + 0.5,
-      building.tileY + 0.5
-    );
+    const pos = this.map.worldPositionAt(building.tileX, building.tileY);
     const container = this.scene.add.container(pos.x, pos.y);
     const { w, h } = BUILDING_SIZE[building.type];
 
+    const tx = building.tileX;
+    const ty = building.tileY;
+
     if (building.type === 'castle') {
-      addCastleArt(this.scene, container, w, h);
+      addCastleArt(this.scene, container, w, h, tx, ty);
     } else if (building.type === 'house') {
-      addHouseArt(this.scene, container, w, h);
+      addHouseArt(this.scene, container, w, h, tx, ty);
     } else if (building.type === 'farm') {
-      addFarmArt(this.scene, container, w, h);
+      addFarmArt(this.scene, container, w, h, tx, ty);
     } else if (building.type === 'graveyard') {
       addGraveyardArt(this.scene, container, w, h, this.graveyardCount);
+    } else if (building.type === 'market') {
+      addMarketArt(this.scene, container, w, h, tx, ty);
+    } else if (building.type === 'barracks') {
+      addBarracksArt(this.scene, container, w, h, tx, ty);
     } else {
       const color = BUILDING_COLORS[building.type];
       const body = this.scene.add.rectangle(0, 0, w, h, color);
@@ -97,19 +96,16 @@ export class BuildingSystem {
     if (isGuildHallType(building.type)) {
       this.addGuildDecor(container, building.type, h, building.guildLevel ?? 1);
     }
-    if (building.type === 'market') {
-      const awning = this.scene.add
-        .rectangle(0, -h + 4, w + 4, 6, 0xc9184a)
-        .setOrigin(0.5, 1);
-      container.add(awning);
-    }
 
     container.setDepth(this.map.depthAt(building.tileX, building.tileY) + 2);
     this.sprites.set(building.id, container);
 
-    const tag = this.scene.add
-      .text(0, -h - 8, buildingDisplayName(building.type), LABEL_STYLE)
-      .setOrigin(0.5, 1);
+    const tag = createWorldLabel(
+      this.scene,
+      0,
+      -h - 8,
+      buildingDisplayName(building.type)
+    ).setOrigin(0.5, 1);
     container.add(tag);
     this.nameTags.set(building.id, tag);
 
@@ -154,12 +150,17 @@ export class BuildingSystem {
     }
 
     if (level > 1) {
-      const star = this.scene.add
-        .text(0, -h - 18, '★'.repeat(level), {
+      const star = createWorldLabel(
+        this.scene,
+        0,
+        -h - 18,
+        '★'.repeat(level),
+        {
           fontSize: '10px',
           color: '#ffd166',
-        })
-        .setOrigin(0.5, 0.5);
+          strokeThickness: 0,
+        }
+      ).setOrigin(0.5, 0.5);
       container.add(star);
     }
   }
@@ -193,8 +194,8 @@ export class BuildingSystem {
     const dealt = Math.round(amount);
     if (dealt >= 1 && building.hp < building.maxHp) {
       this.combatVfx?.showDamageNumber(
-        building.tileX + 0.5,
-        building.tileY + 0.5,
+        building.tileX,
+        building.tileY,
         `-${dealt}`,
         '#ef476f',
         12
@@ -231,8 +232,8 @@ export class BuildingSystem {
     }
     this.combatVfx?.drawHpBar(
       bar,
-      building.tileX + 0.5,
-      building.tileY + 0.5,
+      building.tileX,
+      building.tileY,
       building.hp,
       building.maxHp
     );
@@ -256,7 +257,7 @@ export class BuildingSystem {
     const entries = buildings
       .filter((b) => this.nameTags.has(b.id))
       .map((b) => {
-        const pos = this.map.worldPositionAt(b.tileX + 0.5, b.tileY + 0.5);
+        const pos = this.map.worldPositionAt(b.tileX, b.tileY);
         return {
           id: b.id,
           x: pos.x,
@@ -281,6 +282,10 @@ export class BuildingSystem {
         const dy = entries[i].y - entries[j].y;
         if (dx * dx + dy * dy < 45 * 45) hidden.add(entries[j].id);
       }
+    }
+
+    for (const container of this.sprites.values()) {
+      syncContainerLabels(container, zoom);
     }
 
     for (const [id, tag] of this.nameTags) {

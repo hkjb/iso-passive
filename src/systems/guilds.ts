@@ -73,9 +73,9 @@ export class GuildSystem {
     if (staffed >= cap) return false;
 
     const offsets = [
-      { x: 0.5, y: 0.5 },
-      { x: 1.5, y: 0.5 },
-      { x: 0.5, y: 1.5 },
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
     ];
     const off = offsets[staffed % offsets.length];
     this.npcSystem.spawnAtGuild(

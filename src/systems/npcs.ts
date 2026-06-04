@@ -40,6 +40,14 @@ import type { MapSystem } from './map';
 import type { PlacedFlag } from './flags';
 import type { RaidEnemy } from './raids';
 import { moveToward } from '@/utils/gridMovement';
+import {
+  configureWorldLabelText,
+  createWorldLabel,
+} from '@/graphics/textQuality';
+import {
+  lerpSmoothScreenPos,
+  type SmoothScreenPos,
+} from '@/utils/smoothWorldPos';
 import type { Tower } from '@/entities/Tower';
 import {
   attackDamage,
@@ -102,6 +110,7 @@ export class NpcSystem {
   private onPoiDiscovered?: (poiId: string) => void;
   private buildingList: { type: BuildingType; tileX: number; tileY: number }[] =
     [];
+  private displayPos = new Map<string, SmoothScreenPos>();
 
   constructor(
     private scene: Phaser.Scene,
@@ -180,8 +189,8 @@ export class NpcSystem {
 
   spawnTowerDefender(tower: Tower): NPC {
     const npc = this.spawnHero(
-      tower.tileX + 0.5,
-      tower.tileY + 0.5,
+      tower.tileX,
+      tower.tileY,
       null,
       true,
       'archer',
@@ -317,7 +326,7 @@ export class NpcSystem {
     this.scene.time.delayedCall(adjusted, () => {
       if (!npc.alive) return;
       if (npc.behavior === 'fleeing' || npc.behavior === 'engaging') return;
-      this.setMoveTarget(npc, flag.tileX + 0.5, flag.tileY + 0.5);
+      this.setMoveTarget(npc, flag.tileX, flag.tileY);
       if (!this.adoptBehavior(npc, 'to_flag', true)) return;
       npc.engageTargetId = null;
       npc.stats.flagsAnswered++;
@@ -337,7 +346,7 @@ export class NpcSystem {
 
       this.think(npc, snapshots, deltaMs);
       this.move(npc, deltaMs);
-      this.syncSprite(npc);
+      this.syncSprite(npc, deltaMs);
     }
 
     this.healPass(deltaMs);
@@ -462,8 +471,8 @@ export class NpcSystem {
     }
 
     const dest = this.map.worldPositionAt(
-      this.graveyardTile.x + 0.5,
-      this.graveyardTile.y + 0.5
+      this.graveyardTile.x,
+      this.graveyardTile.y
     );
     container.setAlpha(0.8);
     this.scene.tweens.add({
@@ -574,7 +583,7 @@ export class NpcSystem {
         this.canWalkTile(x, y)
       );
       if (dest) {
-        this.setMoveTarget(npc, dest.x + 0.5, dest.y + 0.5);
+        this.setMoveTarget(npc, dest.x, dest.y);
         if (this.adoptBehavior(npc, 'wandering')) {
           this.setBehaviorTint(npc);
           this.onBehaviorChange?.();
@@ -615,8 +624,8 @@ export class NpcSystem {
       this.paths.delete(npc.id);
     }
 
-    const homeX = towerPost.x + 0.5;
-    const homeY = towerPost.y + 0.5;
+    const homeX = towerPost.x;
+    const homeY = towerPost.y;
     const distToPost = Math.hypot(npc.tileX - homeX, npc.tileY - homeY);
     const PATROL_RADIUS = 2.2;
     const prev = npc.behavior;
@@ -663,7 +672,7 @@ export class NpcSystem {
         this.canWalkTile(x, y), 2
       );
       if (dest) {
-        this.setMoveTarget(npc, dest.x + 0.5, dest.y + 0.5);
+        this.setMoveTarget(npc, dest.x, dest.y);
         if (this.adoptBehavior(npc, 'wandering')) {
           this.setBehaviorTint(npc);
           this.onBehaviorChange?.();
@@ -693,7 +702,7 @@ export class NpcSystem {
       : this.castleTile;
     const dest = fleeTile(npc, enemy, post, (x, y) => this.canWalkTile(x, y));
     if (dest) {
-      this.setMoveTarget(npc, dest.x + 0.5, dest.y + 0.5);
+      this.setMoveTarget(npc, dest.x, dest.y);
     }
     if (prev !== 'fleeing') {
       this.setBehaviorTint(npc);
@@ -805,7 +814,7 @@ export class NpcSystem {
       const tx = bx + dx;
       const ty = by + dy;
       if (this.canWalkTile(tx, ty, npc)) {
-        return { x: tx + 0.5, y: ty + 0.5 };
+        return { x: tx, y: ty };
       }
     }
     return null;
@@ -856,8 +865,8 @@ export class NpcSystem {
     let goalY = npc.targetTileY;
     const path = this.paths.get(npc.id);
     if (path && path.length > 0) {
-      goalX = path[0].x + 0.5;
-      goalY = path[0].y + 0.5;
+      goalX = path[0].x;
+      goalY = path[0].y;
     }
 
     const dx = goalX - npc.tileX;
@@ -973,12 +982,15 @@ export class NpcSystem {
   private pulseAttack(npc: NPC): void {
     const container = this.sprites.get(npc.id);
     if (!container) return;
+    this.scene.tweens.killTweensOf(container);
+    container.setScale(1);
     this.scene.tweens.add({
       targets: container,
-      scaleX: 1.15,
-      scaleY: 1.15,
-      duration: 80,
+      scaleX: 1.08,
+      scaleY: 1.08,
+      duration: 120,
       yoyo: true,
+      ease: 'Sine.easeOut',
     });
   }
 
@@ -997,18 +1009,16 @@ export class NpcSystem {
     img.setDisplaySize(32, 32);
     img.setOrigin(0.5, 0.5);
     img.clearTint();
-    const nameTag = this.scene.add
-      .text(0, footY - 32, npc.name, {
-        fontSize: '10px',
-        color: '#f1faee',
-        fontStyle: 'bold',
-        stroke: '#22223b',
-        strokeThickness: 2,
-      })
-      .setOrigin(0.5, 1);
+    const nameTag = createWorldLabel(
+      this.scene,
+      0,
+      footY - 32,
+      npc.name
+    ).setOrigin(0.5, 1);
     container.add([glow, img, nameTag]);
     container.setDepth(depth);
     this.sprites.set(npc.id, container);
+    this.displayPos.set(npc.id, { x: pos.x, y: pos.y });
 
     const hpGfx = this.scene.add.graphics();
     this.hpBars.set(npc.id, hpGfx);
@@ -1024,13 +1034,29 @@ export class NpcSystem {
     this.combatVfx?.drawHpBar(bar, npc.tileX, npc.tileY, npc.hp, npc.maxHp);
   }
 
-  private syncSprite(npc: NPC): void {
+  syncWorldLabels(cameraZoom: number): void {
+    for (const container of this.sprites.values()) {
+      for (const child of container.list) {
+        if (child instanceof Phaser.GameObjects.Text) {
+          configureWorldLabelText(child, cameraZoom);
+        }
+      }
+    }
+  }
+
+  private syncSprite(npc: NPC, deltaMs: number): void {
     const container = this.sprites.get(npc.id);
     if (!container) return;
-    const pos = this.map.worldPositionAt(npc.tileX, npc.tileY);
-    container.setPosition(pos.x, pos.y);
+    const target = this.map.worldPositionAt(npc.tileX, npc.tileY);
+    let smooth = this.displayPos.get(npc.id);
+    if (!smooth) {
+      smooth = { x: target.x, y: target.y };
+      this.displayPos.set(npc.id, smooth);
+    }
+    lerpSmoothScreenPos(smooth, target.x, target.y, deltaMs);
+    container.setPosition(smooth.x, smooth.y);
     container.setDepth(
-      this.map.depthAt(Math.floor(npc.tileX), Math.floor(npc.tileY)) + 4
+      this.map.depthAt(Math.round(npc.tileX), Math.round(npc.tileY)) + 4
     );
     this.refreshHpBar(npc);
   }

@@ -7,8 +7,13 @@ import {
 } from './terrainVisual';
 
 describe('terrainVisual', () => {
-  it('orders elevation water < grass < forest < hill < mountain', () => {
+  it('orders elevation water < river < grass/beach < forest < hill < mountain', () => {
     expect(terrainElevation('water')).toBe(0);
+    expect(terrainElevation('river')).toBe(1);
+    expect(terrainElevation('river')).toBeLessThanOrEqual(
+      terrainElevation('grass')
+    );
+    expect(terrainElevation('beach')).toBe(terrainElevation('grass'));
     expect(terrainElevation('grass')).toBeLessThan(terrainElevation('forest'));
     expect(terrainElevation('forest')).toBeLessThan(terrainElevation('hill'));
     expect(terrainElevation('hill')).toBeLessThan(terrainElevation('mountain'));

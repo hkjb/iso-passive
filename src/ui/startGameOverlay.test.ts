@@ -48,7 +48,7 @@ describe('StartGameOverlay', () => {
     overlay.setOnStart(onStart);
     overlay.show({ previewSeed: 99 });
     document.querySelector<HTMLButtonElement>('.start-game-start')!.click();
-    expect(onStart).toHaveBeenCalledWith(undefined);
+    expect(onStart).toHaveBeenCalledWith(undefined, undefined);
     expect(overlay.isVisible()).toBe(false);
     expect(document.getElementById('start-game-overlay')?.hidden).toBe(true);
   });
@@ -62,7 +62,28 @@ describe('StartGameOverlay', () => {
     input.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
     );
-    expect(onStart).toHaveBeenCalledWith(4242);
+    expect(onStart).toHaveBeenCalledWith(4242, undefined);
+  });
+
+  it('lists ten campaign levels', () => {
+    overlay.show({ previewSeed: 1 });
+    overlay['setTab']('campaign');
+    const buttons = document.querySelectorAll('.campaign-level-btn');
+    expect(buttons.length).toBe(10);
+    expect(document.querySelector('.campaign-level-btn.is-locked')).toBeTruthy();
+  });
+
+  it('starts campaign level with fixed seed', () => {
+    const onStart = vi.fn();
+    overlay.setOnStart(onStart);
+    overlay.show({ previewSeed: 1 });
+    overlay['setTab']('campaign');
+    const level2 = document.querySelector<HTMLButtonElement>(
+      '.campaign-level-btn[data-level-id="2"]'
+    );
+    expect(level2?.disabled).toBe(true);
+    document.querySelector<HTMLButtonElement>('.start-game-campaign-play')!.click();
+    expect(onStart).toHaveBeenCalledWith(4242, 1);
   });
 
   it('hashes word seeds from input', () => {

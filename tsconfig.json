@@ -18,9 +18,8 @@
     "resolveJsonModule": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
-      "@core/*": ["core/*"]
+      "@/*": ["src/*"]
     }
   },
-  "include": ["src", "core", "games"]
+  "include": ["src"]
 }

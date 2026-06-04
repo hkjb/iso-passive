@@ -1,10 +1,9 @@
 import {
   RAID_BANNER,
   SPACE,
-  STATUS_PANEL,
   TOOL_PANEL,
   TOP_HUD,
-  zoomSliderY,
+  bottomChromeTopY,
   type UiRect,
 } from './layout';
 
@@ -13,41 +12,26 @@ export function toolPanelX(screenW: number): number {
   return Math.round(screenW - TOOL_PANEL.w - SPACE.sm);
 }
 
-/** Screen rectangle where the world camera should render (excludes HUD gutters). */
+/** Screen rectangle where the world camera renders (inset from top/bottom HUD chrome). */
 export function mapViewportInsets(screenW: number, screenH: number) {
-  const left = STATUS_PANEL.x + STATUS_PANEL.w + SPACE.sm;
-  const right = screenW - toolPanelX(screenW);
   const top = TOP_HUD.stripY;
-  const bottom = Math.max(64, zoomSliderY(screenH) - 10);
-  const width = Math.max(64, screenW - left - right);
+  const bottom = bottomChromeTopY(screenH) - SPACE.xs;
+  const width = screenW;
   const height = Math.max(64, bottom - top);
-  return { left, right, top, bottom, width, height };
+  return { left: 0, right: 0, top, bottom, width, height };
 }
 
-/** Opaque gutters that block map input and match panel chrome. */
+/** Non-panel bands (top/bottom) where the map should not receive clicks. */
 export function mapGutterRects(screenW: number, screenH: number): UiRect[] {
-  const { left, right, top, bottom } = mapViewportInsets(screenW, screenH);
-  const midW = Math.max(0, screenW - left - right);
+  const { top, bottom } = mapViewportInsets(screenW, screenH);
   const rects: UiRect[] = [];
 
-  if (left > 0) {
-    rects.push({ id: 'gutter-left', x: 0, y: 0, w: left, h: screenH });
-  }
-  if (right > 0) {
-    rects.push({
-      id: 'gutter-right',
-      x: screenW - right,
-      y: 0,
-      w: right,
-      h: screenH,
-    });
-  }
-  if (top > 0 && midW > 0) {
-    rects.push({ id: 'gutter-top', x: left, y: 0, w: midW, h: top });
+  if (top > 0) {
+    rects.push({ id: 'gutter-top', x: 0, y: 0, w: screenW, h: top });
   }
   const bottomH = screenH - bottom;
-  if (bottomH > 0 && midW > 0) {
-    rects.push({ id: 'gutter-bottom', x: left, y: bottom, w: midW, h: bottomH });
+  if (bottomH > 0) {
+    rects.push({ id: 'gutter-bottom', x: 0, y: bottom, w: screenW, h: bottomH });
   }
 
   return rects;

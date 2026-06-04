@@ -1,7 +1,11 @@
 import { parseSeedInput } from '@/utils/seed';
+import { shieldTextInputFromGameKeys } from '@/utils/domInput';
 import type { GameOverPayload } from '@/events/gameEvents';
 
-export type GameOverRespawnHandler = (seed?: number) => void;
+export type GameOverRespawnHandler = (
+  seed?: number,
+  campaignLevelId?: number
+) => void;
 
 /**
  * Accessible HTML game-over dialog (not canvas/DOM-in-canvas).
@@ -13,6 +17,8 @@ export class GameOverOverlay {
   private readonly seedInput: HTMLInputElement;
   private onRespawn?: GameOverRespawnHandler;
   private visible = false;
+  private campaignLevelId?: number;
+  private readonly seedLabel: HTMLElement;
 
   constructor(parent: HTMLElement = document.body) {
     parent.querySelector('#game-over-overlay')?.remove();
@@ -41,7 +47,9 @@ export class GameOverOverlay {
     parent.appendChild(this.root);
 
     this.statsEl = this.root.querySelector('[data-stats]')!;
+    this.seedLabel = this.root.querySelector('.game-over-seed-label')!;
     this.seedInput = this.root.querySelector('#game-over-seed')!;
+    shieldTextInputFromGameKeys(this.seedInput);
 
     const respawn = () => this.triggerRespawn();
     this.root.querySelector('.game-over-respawn')!.addEventListener('click', respawn);
@@ -63,8 +71,24 @@ export class GameOverOverlay {
   show(payload: GameOverPayload): void {
     this.visible = true;
     this.root.hidden = false;
+    const title = this.root.querySelector('#game-over-title')!;
+    const lead = this.root.querySelector('.game-over-lead')!;
+    this.campaignLevelId = payload.campaignLevel?.id;
+    if (payload.campaignLevel) {
+      title.textContent = `${payload.campaignLevel.name} failed`;
+      lead.textContent =
+        'Your castle fell. Retry this campaign level or pick another from the map.';
+      this.seedLabel.hidden = true;
+      this.seedInput.hidden = true;
+    } else {
+      title.textContent = 'Castle Fallen';
+      lead.textContent =
+        'Your castle was destroyed. You lose your town layout, but keep what you learned.';
+      this.seedLabel.hidden = false;
+      this.seedInput.hidden = false;
+      this.seedInput.value = String(payload.worldSeed);
+    }
     this.statsEl.textContent = `Seed ${payload.worldSeed} · Gold ${Math.floor(payload.gold)} · Population ${Math.floor(payload.population)} at fall`;
-    this.seedInput.value = String(payload.worldSeed);
     requestAnimationFrame(() => this.seedInput.focus());
   }
 
@@ -93,8 +117,10 @@ export class GameOverOverlay {
 
   private triggerRespawn(): void {
     if (!this.visible) return;
-    const seed = parseSeedInput(this.seedInput.value);
+    const seed = this.campaignLevelId
+      ? undefined
+      : parseSeedInput(this.seedInput.value);
     this.hide();
-    this.onRespawn?.(seed);
+    this.onRespawn?.(seed, this.campaignLevelId);
   }
 }

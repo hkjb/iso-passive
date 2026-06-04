@@ -15,7 +15,7 @@ export interface TileCoord {
   y: number;
 }
 
-/** Tile grid → screen pixels (top-left of diamond tile). */
+/** Tile grid → screen pixels (center of the tile diamond). */
 export function isoToScreen(tileX: number, tileY: number): { x: number; y: number } {
   const x = (tileX - tileY) * (TILE_WIDTH / 2) + WORLD_ORIGIN_X;
   const y = (tileX + tileY) * (TILE_HEIGHT / 2) + WORLD_ORIGIN_Y;
@@ -37,21 +37,42 @@ export function floorTile(coord: { x: number; y: number }): TileCoord {
 }
 
 export function tileCenterScreen(tileX: number, tileY: number): { x: number; y: number } {
-  const top = isoToScreen(tileX, tileY);
-  return { x: top.x, y: top.y + TILE_HEIGHT / 2 };
+  return isoToScreen(tileX, tileY);
 }
 
 export function inMapBounds(tileX: number, tileY: number): boolean {
   return tileX >= 0 && tileY >= 0 && tileX < MAP_WIDTH && tileY < MAP_HEIGHT;
 }
 
-/** Screen-space bounds covering all map tiles (for camera). */
-export function getMapScreenBounds(padding = 180): {
+export type MapBoundsPadding =
+  | number
+  | { top?: number; right?: number; bottom?: number; left?: number };
+
+function resolveMapBoundsPadding(padding: MapBoundsPadding): {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+} {
+  if (typeof padding === 'number') {
+    return { top: padding, right: padding, bottom: padding, left: padding };
+  }
+  return {
+    top: padding.top ?? 0,
+    right: padding.right ?? 0,
+    bottom: padding.bottom ?? 0,
+    left: padding.left ?? 0,
+  };
+}
+
+/** Screen-space bounds covering all map tiles (for camera pan limits). */
+export function getMapScreenBounds(padding: MapBoundsPadding = 180): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
+  const pad = resolveMapBoundsPadding(padding);
   const corners = [
     tileCenterScreen(0, 0),
     tileCenterScreen(MAP_WIDTH - 1, 0),
@@ -72,9 +93,14 @@ export function getMapScreenBounds(padding = 180): {
   }
 
   return {
-    x: minX - padding,
-    y: minY - padding,
-    width: maxX - minX + padding * 2,
-    height: maxY - minY + padding * 2,
+    x: minX - pad.left,
+    y: minY - pad.top,
+    width: maxX - minX + pad.left + pad.right,
+    height: maxY - minY + pad.top + pad.bottom,
   };
+}
+
+/** Visual center of the tile diamond (better for framing than bbox center). */
+export function getMapVisualCenter(): { x: number; y: number } {
+  return tileCenterScreen((MAP_WIDTH - 1) / 2, (MAP_HEIGHT - 1) / 2);
 }

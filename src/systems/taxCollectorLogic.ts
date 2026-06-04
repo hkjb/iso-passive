@@ -265,7 +265,7 @@ export class TaxCollectorLogic {
         this.wanderPauseMs = WANDER_PAUSE_MS;
         return;
       }
-      this.planPathTo(spot.x + 0.5, spot.y + 0.5);
+      this.planPathTo(spot.x, spot.y);
       this.hasWanderTarget = true;
     }
 
@@ -408,7 +408,7 @@ export class TaxCollectorLogic {
 
     const raw = findTilePath(sx, sy, gx, gy, (x, y) => this.canWalk(x, y));
     const smoothed = smoothTilePath(sx, sy, raw, (x, y) => this.canWalk(x, y));
-    this.path = smoothed.map((t) => ({ x: t.x + 0.5, y: t.y + 0.5 }));
+    this.path = smoothed.map((t) => ({ x: t.x, y: t.y }));
   }
 
   private atPoint(x: number, y: number): boolean {

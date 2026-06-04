@@ -10,6 +10,7 @@ export type TerrainType =
   | 'river'
   | 'bridge'
   | 'grass'
+  | 'beach'
   | 'forest'
   | 'hill'
   | 'mountain'
@@ -60,6 +61,7 @@ export function moveCostTerrain(t: TerrainType, kind?: EnemyKind): number {
       case 'bridge':
         return 1;
       case 'grass':
+      case 'beach':
         return 2;
       case 'forest':
         return 4;

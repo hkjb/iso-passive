@@ -1,5 +1,10 @@
 import Phaser from 'phaser';
 import type { NpcClass } from '@/entities/NPC';
+import {
+  configureWorldLabelText,
+  floatingLabelTextStyle,
+  primeWorldLabelText,
+} from '@/graphics/textQuality';
 import type { MapSystem } from './map';
 
 const HERO_ATTACK_COLOR: Record<NpcClass, number> = {
@@ -10,10 +15,20 @@ const HERO_ATTACK_COLOR: Record<NpcClass, number> = {
 };
 
 export class CombatVfx {
+  private lastHitVfxAt = new Map<string, number>();
+  private readonly hitVfxCooldownMs = 280;
+
   constructor(
     private scene: Phaser.Scene,
     private map: MapSystem
   ) {}
+
+  private canPlayHitVfx(targetKey: string, now: number): boolean {
+    const last = this.lastHitVfxAt.get(targetKey) ?? 0;
+    if (now - last < this.hitVfxCooldownMs) return false;
+    this.lastHitVfxAt.set(targetKey, now);
+    return true;
+  }
 
   showDamageNumber(
     tileX: number,
@@ -23,16 +38,13 @@ export class CombatVfx {
     rise = 22
   ): void {
     const pos = this.map.worldPositionAt(tileX, tileY);
+    const zoom = this.scene.cameras.main.zoom;
     const label = this.scene.add
-      .text(pos.x, pos.y - 24, text, {
-        fontSize: '13px',
-        color,
-        fontStyle: 'bold',
-        stroke: '#1a1a2e',
-        strokeThickness: 2,
-      })
+      .text(pos.x, pos.y - 24, text, floatingLabelTextStyle({ color }))
       .setOrigin(0.5, 1)
       .setDepth(2500);
+    primeWorldLabelText(label);
+    configureWorldLabelText(label, zoom);
     this.scene.tweens.add({
       targets: label,
       y: pos.y - 24 - rise,
@@ -51,6 +63,13 @@ export class CombatVfx {
     damage: number,
     npcClass: NpcClass
   ): void {
+    const now = this.scene.time.now;
+    const targetKey = `${Math.floor(toTileX)},${Math.floor(toTileY)}`;
+    if (!this.canPlayHitVfx(targetKey, now)) {
+      this.showDamageNumber(toTileX, toTileY, `-${damage}`, '#ff6b6b', 14);
+      return;
+    }
+
     const from = this.map.worldPositionAt(fromTileX, fromTileY);
     const to = this.map.worldPositionAt(toTileX, toTileY);
     const color = HERO_ATTACK_COLOR[npcClass] ?? 0xffffff;
@@ -128,6 +147,10 @@ export class CombatVfx {
       '#ef476f',
       18
     );
+    const now = this.scene.time.now;
+    const key = `${Math.floor(npcTileX)},${Math.floor(npcTileY)}`;
+    if (!this.canPlayHitVfx(key, now)) return;
+
     const pos = this.map.worldPositionAt(npcTileX, npcTileY);
     const flash = this.scene.add
       .rectangle(pos.x, pos.y - 8, 34, 34, 0xef476f, 0.35)

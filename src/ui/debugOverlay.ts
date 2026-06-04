@@ -20,13 +20,12 @@ export class UiDebugOverlay {
       .text(8, 290, '', {
         fontSize: '11px',
         color: '#ff6b6b',
-        backgroundColor: '#1a1a2e',
-        padding: { x: 8, y: 6 },
         wordWrap: { width: 300 },
       })
       .setScrollFactor(0)
       .setDepth(2002)
-      .setVisible(false);
+      .setVisible(false)
+      .setAlpha(0);
 
     scene.input.keyboard?.on('keydown-F9', () => this.toggle());
   }
@@ -45,7 +44,9 @@ export class UiDebugOverlay {
     this.gfx.setVisible(this.enabled);
     this.labelContainer.setVisible(this.enabled);
     this.reportText.setVisible(this.enabled);
+    this.reportText.setAlpha(this.enabled ? 1 : 0);
     if (this.enabled) this.redraw();
+    else this.reportText.setText('');
     return this.enabled;
   }
 

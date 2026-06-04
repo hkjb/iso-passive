@@ -5,6 +5,7 @@ import {
   type RaidFront,
 } from '@/utils/terrainConnectivity';
 import { tileRand } from '@/graphics/terrainVisual';
+import { fbm } from '@/utils/noise';
 import type { TerrainType } from './terrain';
 import { isLandTerrain, isRoadTerrain } from './terrain';
 import type { WorldPoi, PoiKind } from './poi';
@@ -17,10 +18,6 @@ function key(x: number, y: number): string {
 
 function canCarveRoad(t: TerrainType): boolean {
   return t === 'grass' || t === 'forest' || t === 'hill';
-}
-
-function canCarveRiver(t: TerrainType): boolean {
-  return t === 'grass' || t === 'hill' || t === 'forest';
 }
 
 function isMapBorder(x: number, y: number): boolean {
@@ -330,8 +327,31 @@ export function carveInvasionRoads(
   }
 }
 
-/** Deep sea pockets — impassable except conceptually by boat (not implemented). */
-export function applyDeepWater(terrain: TerrainType[][]): void {
+function isOceanTile(t: TerrainType): boolean {
+  return t === 'water' || t === 'deep_water';
+}
+
+/** Water tile directly beside walkable land (surf zone seed). */
+function waterTouchesLand(terrain: TerrainType[][], x: number, y: number): boolean {
+  if (terrain[y][x] !== 'water') return false;
+  for (const [dx, dy] of [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ]) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (!inMapBounds(nx, ny)) continue;
+    if (isLandTerrain(terrain[ny][nx]) || isRoadTerrain(terrain[ny][nx])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Steps through water from the nearest beach (land), not the map rim. */
+function computeOceanShoreDistance(terrain: TerrainType[][]): number[][] {
   const dist: number[][] = Array.from({ length: MAP_HEIGHT }, () =>
     Array(MAP_WIDTH).fill(-1)
   );
@@ -339,16 +359,9 @@ export function applyDeepWater(terrain: TerrainType[][]): void {
 
   for (let y = 0; y < MAP_HEIGHT; y++) {
     for (let x = 0; x < MAP_WIDTH; x++) {
-      if (terrain[y][x] !== 'water') continue;
-      const shore =
-        (inMapBounds(x + 1, y) && terrain[y][x + 1] !== 'water') ||
-        (inMapBounds(x - 1, y) && terrain[y][x - 1] !== 'water') ||
-        (inMapBounds(x, y + 1) && terrain[y][x + 1] !== 'water') ||
-        (inMapBounds(x, y - 1) && terrain[y][x - 1] !== 'water');
-      if (shore) {
-        dist[y][x] = 0;
-        queue.push({ x, y, d: 0 });
-      }
+      if (!waterTouchesLand(terrain, x, y)) continue;
+      dist[y][x] = 0;
+      queue.push({ x, y, d: 0 });
     }
   }
 
@@ -369,84 +382,111 @@ export function applyDeepWater(terrain: TerrainType[][]): void {
     }
   }
 
+  return dist;
+}
+
+/** Matches procgen rim wobble so deep-water shelves follow the coastline. */
+function wobbledBorderDistance(
+  x: number,
+  y: number,
+  seed: number,
+  amplitude = 9
+): number {
+  const raw = Math.min(x, y, MAP_WIDTH - 1 - x, MAP_HEIGHT - 1 - y);
+  const wobble =
+    (fbm((x / MAP_WIDTH) * 4.2, (y / MAP_HEIGHT) * 4.2, 3, seed + 7711) - 0.5) *
+    amplitude;
+  return Math.max(0, raw + wobble);
+}
+
+function shouldDeepenOcean(
+  terrain: TerrainType[][],
+  x: number,
+  y: number,
+  shoreDist: number,
+  borderDist: number,
+  seed: number
+): boolean {
+  const onBorder = isMapBorder(x, y);
+
+  // Open water not reached from a beach (still offshore / rim sea).
+  if (shoreDist < 0) {
+    return onBorder || borderDist < 8;
+  }
+  const coastal = waterTouchesLand(terrain, x, y);
+
+  // Offshore basins and lakes — deep away from beaches.
+  if (shoreDist >= 4) return true;
+
+  // Open ocean along the map edge (not a surf strip beside land).
+  if (onBorder && !coastal) return true;
+  if (onBorder && coastal) return shoreDist >= 2;
+
+  // Shallow surf only beside land.
+  if (coastal && shoreDist <= 1) return false;
+
+  if (shoreDist >= 3) return true;
+
+  // Wobbled offshore shelf near the kingdom rim.
+  if (shoreDist >= 2 && borderDist < 14) {
+    const jitter = (tileRand(x, y, seed + 707) - 0.5) * 4;
+    return borderDist + jitter < 12;
+  }
+
+  return false;
+}
+
+/** Fill small gaps so deep sea reads as contiguous, not speckled. */
+function growDeepWaterBlobs(terrain: TerrainType[][], passes = 2): void {
+  for (let pass = 0; pass < passes; pass++) {
+    const promote: { x: number; y: number }[] = [];
+    for (let y = 0; y < MAP_HEIGHT; y++) {
+      for (let x = 0; x < MAP_WIDTH; x++) {
+        if (terrain[y][x] !== 'water') continue;
+        let deepNeighbors = 0;
+        for (const [dx, dy] of [
+          [1, 0],
+          [-1, 0],
+          [0, 1],
+          [0, -1],
+          [1, 1],
+          [-1, 1],
+          [1, -1],
+          [-1, -1],
+        ]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (!inMapBounds(nx, ny)) continue;
+          if (terrain[ny][nx] === 'deep_water') deepNeighbors++;
+        }
+        if (deepNeighbors >= 4) promote.push({ x, y });
+      }
+    }
+    for (const { x, y } of promote) {
+      terrain[y][x] = 'deep_water';
+    }
+  }
+}
+
+/** Deep sea — organic shelves at the map rim and contiguous offshore basins. */
+export function applyDeepWater(terrain: TerrainType[][], seed = 0): void {
+  const shoreDist = computeOceanShoreDistance(terrain);
+
   for (let y = 0; y < MAP_HEIGHT; y++) {
     for (let x = 0; x < MAP_WIDTH; x++) {
-      if (terrain[y][x] === 'water' && dist[y][x] >= 3) {
+      if (terrain[y][x] !== 'water') continue;
+      const sd = shoreDist[y][x];
+      const bd = wobbledBorderDistance(x, y, seed);
+      if (shouldDeepenOcean(terrain, x, y, sd, bd, seed)) {
         terrain[y][x] = 'deep_water';
       }
     }
   }
+
+  growDeepWaterBlobs(terrain);
 }
 
-/**
- * Carve 1–2 rivers from high ground toward the sea; place bridges where they
- * cross roads.
- */
-export function carveRivers(
-  terrain: TerrainType[][],
-  townReachable: boolean[][],
-  seed: number
-): void {
-  const sources: { x: number; y: number }[] = [];
-  for (let y = 2; y < MAP_HEIGHT - 2; y++) {
-    for (let x = 2; x < MAP_WIDTH - 2; x++) {
-      if (!townReachable[y][x]) continue;
-      if (terrain[y][x] === 'hill' && (x + y + seed) % 17 === 0) {
-        sources.push({ x, y });
-      }
-    }
-  }
-
-  const riverCount = Math.min(2, Math.max(1, Math.floor(sources.length / 40)));
-  for (let r = 0; r < riverCount; r++) {
-    const src = sources[(seed + r * 313) % sources.length];
-    if (!src) break;
-    let cx = src.x;
-    let cy = src.y;
-    const visited = new Set<string>();
-
-    for (let step = 0; step < 80; step++) {
-      const k = key(cx, cy);
-      if (visited.has(k)) break;
-      visited.add(k);
-
-      if (terrain[cy][cx] === 'road') {
-        terrain[cy][cx] = 'bridge';
-      } else if (canCarveRiver(terrain[cy][cx])) {
-        terrain[cy][cx] = 'river';
-      } else if (terrain[cy][cx] === 'water' || terrain[cy][cx] === 'deep_water') {
-        break;
-      }
-
-      let best: { x: number; y: number; score: number } | null = null;
-      for (const [dx, dy] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        if (!inMapBounds(nx, ny)) continue;
-        const t = terrain[ny][nx];
-        let score = 0;
-        if (t === 'water' || t === 'deep_water') score = 100;
-        else if (t === 'river' || t === 'bridge') score = 80;
-        else if (t === 'grass') score = 20;
-        else if (t === 'hill') score = 10;
-        else if (t === 'road') score = 50;
-        else score = -100;
-        // Bias flow toward map edges (sea).
-        const edgeDist = Math.min(nx, ny, MAP_WIDTH - 1 - nx, MAP_HEIGHT - 1 - ny);
-        score += (8 - edgeDist) * 5;
-        if (!best || score > best.score) best = { x: nx, y: ny, score };
-      }
-      if (!best || best.score < 0) break;
-      cx = best.x;
-      cy = best.y;
-    }
-  }
-}
+export { carveRivers } from './rivers';
 
 /**
  * Short road remnants away from the hub so the map feels pre-inhabited.

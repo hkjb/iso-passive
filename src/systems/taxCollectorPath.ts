@@ -20,10 +20,10 @@ export function gateTileNearCastle(
     const tx = castle.x + d.x;
     const ty = castle.y + d.y;
     if (!map.isWalkable(tx, ty) || buildingTiles.has(`${tx},${ty}`)) continue;
-    return { x: tx + 0.5, y: ty + 0.5 };
+    return { x: tx, y: ty };
   }
 
-  return { x: castle.x + 0.5, y: castle.y + 1.5 };
+  return { x: castle.x, y: castle.y + 1 };
 }
 
 export function approachTileForBuilding(
@@ -51,9 +51,9 @@ export function approachTileForBuilding(
     const key = `${tx},${ty}`;
     if (!map.isWalkable(tx, ty)) continue;
     if (buildingTiles.has(key) && key !== allowBuildingKey) continue;
-    const dist = Math.hypot(tx + 0.5 - fromX, ty + 0.5 - fromY);
+    const dist = Math.hypot(tx - fromX, ty - fromY);
     if (!best || dist < best.dist) {
-      best = { x: tx + 0.5, y: ty + 0.5, dist };
+      best = { x: tx, y: ty, dist };
     }
   }
 

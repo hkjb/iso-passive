@@ -55,6 +55,16 @@ export function buildHudEventLines(data: SimUpdatePayload): HudEventLine[] {
     text: truncateEventText(taxCollectorHudLine(data.tax)),
   });
 
+  if (data.campaign) {
+    const c = data.campaign;
+    lines.push({
+      icon: '★',
+      text: truncateEventText(
+        `Campaign ${c.levelId}: ${c.levelName} · majors ${c.majorsSurvived}/${c.majorsRequired}`
+      ),
+    });
+  }
+
   if (data.growthHint) {
     lines.push({ icon: '↑', text: truncateEventText(data.growthHint) });
   }

@@ -16,7 +16,7 @@ export function pointerInHudZone(
   }
 
   const rects = [
-    ...getInputBlockingHudRects(true, h),
+    ...getInputBlockingHudRects(true, h, w),
     ...mapGutterRects(w, h),
   ];
   return rects.some((rect) => pointInRect(screenX, screenY, rect));

@@ -1,5 +1,12 @@
 import Phaser from 'phaser';
 
+import {
+  configureWorldLabelText,
+  createWorldLabel,
+  floatingLabelTextStyle,
+  primeWorldLabelText,
+  syncContainerLabels,
+} from '@/graphics/textQuality';
 import type { Building } from '@/entities/Building';
 
 import type { Resources } from '@/simulation/resources';
@@ -78,6 +85,18 @@ export class TaxCollectorSystem {
 
   }
 
+  getTilePosition(): { x: number; y: number } {
+    return { x: this.displayX, y: this.displayY };
+  }
+
+  syncWorldLabels(cameraZoom: number): void {
+    if (!this.sprite) return;
+    syncContainerLabels(this.sprite, cameraZoom);
+    if (this.coinBurst) {
+      configureWorldLabelText(this.coinBurst, cameraZoom);
+    }
+  }
+
 
 
   setRaidActive(active: boolean, castleTile: { x: number; y: number }): void {
@@ -146,37 +165,18 @@ export class TaxCollectorSystem {
 
     body.setStrokeStyle(2, 0xca8a04);
 
-    const icon = this.scene.add
+    const icon = createWorldLabel(this.scene, 0, -10, '¤', {
+      fontSize: '14px',
+      color: '#1a1a2e',
+      strokeThickness: 0,
+    }).setOrigin(0.5, 0.5);
 
-      .text(0, -10, '¤', {
-
-        fontSize: '14px',
-
-        color: '#1a1a2e',
-
-        fontStyle: 'bold',
-
-      })
-
-      .setOrigin(0.5, 0.5);
-
-    const label = this.scene.add
-
-      .text(0, -30, 'Tax collector', {
-
-        fontSize: '10px',
-
-        color: '#f1faee',
-
-        fontStyle: 'bold',
-
-        stroke: '#22223b',
-
-        strokeThickness: 2,
-
-      })
-
-      .setOrigin(0.5, 1);
+    const label = createWorldLabel(
+      this.scene,
+      0,
+      -30,
+      'Tax collector'
+    ).setOrigin(0.5, 1);
 
     this.sprite.add([body, icon, label]);
 
@@ -226,25 +226,16 @@ export class TaxCollectorSystem {
 
     const pos = this.map.worldPositionAt(tileX, tileY);
 
+    const zoom = this.scene.cameras.main.zoom;
     this.coinBurst = this.scene.add
-
-      .text(pos.x, pos.y - 28, `+${gold}g`, {
-
-        fontSize: '13px',
-
+      .text(pos.x, pos.y - 28, `+${gold}g`, floatingLabelTextStyle({
         color: '#ffd166',
-
-        fontStyle: 'bold',
-
         stroke: '#22223b',
-
-        strokeThickness: 2,
-
-      })
-
+      }))
       .setOrigin(0.5, 1)
-
       .setDepth(2000);
+    primeWorldLabelText(this.coinBurst);
+    configureWorldLabelText(this.coinBurst, zoom);
 
     this.scene.tweens.add({
 

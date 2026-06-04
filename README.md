@@ -22,29 +22,39 @@ npm run build
 
 | Path | Role |
 |------|------|
-| `core/iso/` | Tile ↔ screen math (shared) |
-| `core/map/` | Procedural generation (shared) |
-| `core/entity/` | Entity/stat/state machine (shared) |
-| `core/controller/` | Normalized input interface (shared) |
-| `core/ai/` | Behavior tree / utility AI (shared) |
-| `core/ui/` | HUD primitives (shared) |
-| `core/simulation/` | Resources, morale, reputation (shared) |
-| `src/` | Passive game (existing, unchanged) |
-| `games/tactics/` | Turn-based iso combat (future) |
-| `games/fighter/` | 2D physics fighter (future) |
-| `games/majesty/` | Top-down RTS (future) |
-| `tools/agent-scripts/` | Agent instruction docs |
+| `src/iso/` | Tile ↔ screen math (no Phaser) |
+| `src/simulation/` | Pure state: resources, morale, reputation, growth, prestige |
+| `src/entities/` | NPC, Building, Tower, Enemy |
+| `src/systems/` | Map, proc-gen, NPCs, raids, towers, settlement, tax collector |
+| `src/scenes/` | `GameScene` (world), `UIScene` (HUD) |
+| `src/events/` | Typed cross-scene event names and payloads |
+| `src/ui/` | Layout tokens, HUD helpers, overlays |
+| `src/playtest/` | Headless economy/progression sim tests |
+| `src/campaign/` | Level roster, seeds, and browser progress |
+| `tools/agent-scripts/` | Agent instructions for this repo |
 
-## Core loop (scaffolded)
+## Core loop
 
-1. **Iso map** — diamond tiles, camera pan/zoom, click → tile via `screenToIso`
-2. **Proc-gen** — FBM terrain, castle on best grass tile, 1–2 nearby buildings
-3. **NPC + flags** — named/classed NPC with cached portrait; explore/hunt flags; walks to target
-4. **Raids** — periodic raids; towers fire by range/cooldown; reputation/morale updated
+1. **Iso map** — diamond tiles, camera pan/zoom, elevation-aware click → tile
+2. **Proc-gen** — FBM terrain, invasion-connected land, castle + starter farm
+3. **NPC + flags** — heroes with portraits; explore/hunt flags; autonomous AI
+4. **Raids** — skirmishes and major raids from map fronts; towers and heroes defend
+5. **Campaign** — ten fixed-seed levels on the start screen; clear each by surviving a major raid (progress in `localStorage`)
+
+## Scripts
+
+| Command | Purpose |
+|---------|---------|
+| `npm run dev` | Vite dev server |
+| `npm run build` | Typecheck + production bundle |
+| `npm test` | Vitest unit + playtest suite |
+| `npm run playtest` | Focused HUD + economy + tax tests |
 
 ## Controls
 
-- **Drag** — pan camera
-- **Scroll** — zoom
-- **Explore / Hunt / Tower** — arm placement, then click a tile
-- First raid ~20s; then every ~45s
+- **Drag** — pan camera (map, right/middle button, or Space + drag)
+- **Scroll** — zoom (DOM wheel over map; see `src/utils/domInput.ts`)
+- **WASD / arrows** — pan
+- **Explore / Hunt / Tower / Guild** — arm placement, then click a tile
+- **Esc** — cancel placement
+- **F9** or `?debug=1` — HUD layout debug overlay

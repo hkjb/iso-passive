@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { getMapScreenBounds } from '@/iso/coords';
 import { createSimulation, type SimulationState } from '@/simulation';
 import {
   growthMilestoneHint,
@@ -12,6 +11,9 @@ import {
   prestigeSlotsFromReputation,
   nextPrestigeThreshold,
 } from '@/simulation/prestige';
+import { CAMPAIGN_MAJORS_TO_WIN } from '@/campaign/config';
+import { getCampaignLevel, nextCampaignLevelId } from '@/campaign/levels';
+import { completeCampaignLevel } from '@/campaign/progress';
 import { generateWorld } from '@/systems/procgen';
 import { CombatVfx } from '@/systems/combatVfx';
 import { MapSystem, isGuildPlacementMode, type PlacementMode } from '@/systems/map';
@@ -22,27 +24,44 @@ import { NpcSystem } from '@/systems/npcs';
 import { TowerSystem } from '@/systems/towers';
 import { RaidSystem } from '@/systems/raids';
 import { TaxCollectorSystem, gateTileNearCastle } from '@/systems/taxCollector';
+import { AmbientLifeSystem } from '@/systems/ambientLife';
 import {
   pickGuildHallSite,
   pickTowerSite,
   planAutopilotSpend,
 } from '@/systems/autopilot';
 import { LootDropSystem } from '@/systems/lootDrops';
-import { attachDomWheelZoom } from '@/utils/domInput';
+import {
+  applyPhaserKeyboardForDom,
+  attachDomWheelZoom,
+  bindPhaserKeyboardFocusGuard,
+  isDomTextInputFocused,
+  MapKeyboardPan,
+} from '@/utils/domInput';
 import type { ScreenPointer } from '@/systems/cameraInput';
 import { SettlementSystem } from '@/systems/settlement';
 import { GuildSystem } from '@/systems/guilds';
 import type { Building } from '@/entities/Building';
-import { FRONT_LABELS } from '@/utils/terrainConnectivity';
+import { FRONT_LABELS, getRaidFront } from '@/utils/terrainConnectivity';
+import { describeSelectedTile } from '@/ui/tileInspect';
 import { TOWER_COST } from '@/entities/Tower';
 import { canUpgradeGuild, totalGuildHeroCapacity } from '@/simulation/guild';
 import { tickReputationRecovery } from '@/simulation/reputation';
 import { describeBuilding, getBuildingAt } from '@/simulation/buildingInfo';
 import { describeTower, getTowerAt } from '@/simulation/towerInfo';
 import {
+  describeSelectedEnemy,
+  describeSelectedNpc,
+  enemyUnitContext,
+  findUnitAtTile,
+  type MapUnitRef,
+  type SelectedUnitCard,
+} from '@/simulation/unitInspect';
+import {
   GAME_EVENTS,
   type RaidStartedPayload,
   type SimUpdatePayload,
+  type CampaignCompletePayload,
   type StartGamePromptPayload,
 } from '@/events/gameEvents';
 import {
@@ -57,17 +76,24 @@ import {
 import { pointerInHudZone } from '@/ui/hudHitTest';
 import { mapViewportInsets } from '@/ui/mapViewport';
 import {
-  centerCameraOnTile,
-  isPanButton,
+  applyCameraViewport,
+  cameraViewportWorldCenter,
+  centerMapInViewport,
+  scrollForWorldCenter,
+  clampCameraScroll,
+  isMiddlePanButton,
   panCamera,
   setPanFromDrag,
   shouldStartLeftDragPan,
+  shouldStartRightDragPan,
   setCameraZoom,
+  syncCameraBounds,
   zoomCameraAtCenter,
   DEFAULT_ZOOM,
   zoomToFitViewport,
 } from '@/systems/cameraInput';
 import { PoiSystem } from '@/systems/poiSystem';
+import { PoiGuardSystem } from '@/systems/poiGuards';
 import { CloudLayer } from '@/systems/cloudLayer';
 import {
   FLAG_PLACE_COST,
@@ -84,6 +110,7 @@ export class GameScene extends Phaser.Scene {
   private buildingSystem!: BuildingSystem;
   private flagSystem!: FlagSystem;
   private poiSystem!: PoiSystem;
+  private poiGuardSystem!: PoiGuardSystem;
   private cloudLayer!: CloudLayer;
   private npcSystem!: NpcSystem;
   private towerSystem!: TowerSystem;
@@ -91,6 +118,7 @@ export class GameScene extends Phaser.Scene {
   private settlementSystem!: SettlementSystem;
   private guildSystem!: GuildSystem;
   private taxCollector!: TaxCollectorSystem;
+  private ambientLife!: AmbientLifeSystem;
   private lootSystem!: LootDropSystem;
   private combatVfx!: CombatVfx;
   private simulation!: SimulationState;
@@ -98,24 +126,23 @@ export class GameScene extends Phaser.Scene {
   private placementMode: PlacementMode = 'none';
   private isPanning = false;
   private panCandidate = false;
+  /** Right press without drag — clear selection on release. */
+  private pendingRightDeselect = false;
   private spaceHeld = false;
   private panStart = { x: 0, y: 0 };
   private cameraStart = { x: 0, y: 0 };
-  private panKeys?: {
-    up: Phaser.Input.Keyboard.Key;
-    down: Phaser.Input.Keyboard.Key;
-    left: Phaser.Input.Keyboard.Key;
-    right: Phaser.Input.Keyboard.Key;
-    w: Phaser.Input.Keyboard.Key;
-    a: Phaser.Input.Keyboard.Key;
-    s: Phaser.Input.Keyboard.Key;
-    d: Phaser.Input.Keyboard.Key;
-  };
+  private mapKeyboardPan?: MapKeyboardPan;
+  private mapKeyboardPanCleanup?: () => void;
   private hoverTile: { x: number; y: number } | null = null;
   private lastPrestigeSlots = -1;
   private autopilotEnabled = true;
   private gameOver = false;
-  private selectedHeroId: string | null = null;
+  private campaignVictory = false;
+  private campaignLevelId: number | null = null;
+  private campaignMajorsSurvived = 0;
+  /** Set before scene.restart() when launching a campaign level. */
+  static pendingCampaignLevel: number | null = null;
+  private selectedUnit: MapUnitRef | null = null;
   /** Guards one-time bindings so scene.restart() (respawn) doesn't stack them. */
   private eventsBound = false;
   private autopilotTimerMs = 0;
@@ -126,13 +153,22 @@ export class GameScene extends Phaser.Scene {
   private viewportFill!: Phaser.GameObjects.Rectangle;
   private gameOverDim?: Phaser.GameObjects.Rectangle;
   private waitingForStart = false;
+  /** Raids / autopilot only run after the player leaves the start modal. */
+  private gameplayStarted = false;
   private pendingStartPrompt: StartGamePromptPayload | null = null;
   /** After the first start modal is dismissed, respawns skip it. */
   private static startModalCompleted = false;
+
+  /** Show the start overlay again after the next scene restart. */
+  static requestStartModalOnBoot(): void {
+    GameScene.startModalCompleted = false;
+  }
   private goldTrack = { gold: 0, t: 0 };
   private castleTileFocus = { x: 24, y: 24 };
   private cameraViewportReady = false;
   private userAdjustedZoom = false;
+  private uiModalBlocksKeyboard = false;
+  private keyboardFocusGuardCleanup?: () => void;
 
   constructor() {
     super({ key: 'GameScene' });
@@ -144,7 +180,14 @@ export class GameScene extends Phaser.Scene {
     // old one's state (e.g. gameOver=true would freeze update()).
     this.placementMode = 'none';
     this.gameOver = false;
-    this.selectedHeroId = null;
+    this.campaignVictory = false;
+    if (GameScene.pendingCampaignLevel !== null) {
+      this.campaignLevelId = GameScene.pendingCampaignLevel;
+      GameScene.pendingCampaignLevel = null;
+      this.campaignMajorsSurvived = 0;
+    }
+    this.selectedUnit = null;
+    this.cameraViewportReady = false;
     this.hoverTile = null;
     this.autopilotTimerMs = 0;
     this.lastPrestigeSlots = -1;
@@ -152,12 +195,17 @@ export class GameScene extends Phaser.Scene {
     this.lastRaidShelter = false;
     this.isPanning = false;
     this.panCandidate = false;
+    this.pendingRightDeselect = false;
     this.spaceHeld = false;
     this.waitingForStart = false;
+    this.gameplayStarted = false;
     this.pendingStartPrompt = null;
 
     this.simulation = createSimulation();
-    const world = generateWorld(this.pendingSeed);
+    const campaignSeed = this.campaignLevelId
+      ? getCampaignLevel(this.campaignLevelId).seed
+      : undefined;
+    const world = generateWorld(campaignSeed ?? this.pendingSeed);
     this.pendingSeed = undefined;
     this.worldSeed = world.seed;
     this.buildings = world.buildings;
@@ -189,6 +237,16 @@ export class GameScene extends Phaser.Scene {
       world.seed
     );
     this.npcSystem = new NpcSystem(this, this.mapSystem);
+    this.poiGuardSystem = new PoiGuardSystem(
+      this,
+      this.mapSystem,
+      this.npcSystem
+    );
+    this.poiGuardSystem.spawnForPois(
+      world.pois,
+      world.townReachable,
+      world.seed
+    );
     this.npcSystem.setPoiSystem(this.poiSystem);
     this.npcSystem.setOnPoiDiscovered((poiId) => {
       const poi = this.poiSystem.getPois().find((p) => p.id === poiId);
@@ -249,18 +307,25 @@ export class GameScene extends Phaser.Scene {
       this.events.emit(GAME_EVENTS.heroFallen);
       this.syncUI();
     });
-    this.raidSystem.setOnRaidEnd(() => {
+    this.raidSystem.setOnRaidEnd((_metrics, _name, isMajor) => {
       this.syncPrestige();
+      if (this.campaignLevelId && isMajor && !this.gameOver && !this.campaignVictory) {
+        this.campaignMajorsSurvived++;
+        if (this.campaignMajorsSurvived >= CAMPAIGN_MAJORS_TO_WIN) {
+          this.triggerCampaignVictory();
+        }
+      }
       this.syncUI();
     });
-    this.raidSystem.startPeriodicRaids();
-
     this.taxCollector = new TaxCollectorSystem(
       this,
       this.mapSystem,
       world.castleTile,
       this.buildings
     );
+    this.ambientLife?.destroy();
+    this.ambientLife = new AmbientLifeSystem(this, this.mapSystem);
+    this.ambientLife.reconcile(this.buildings, world.seed);
 
     this.viewportFill = this.add
       .rectangle(0, 0, 1, 1, 0x1a1a2e, 1)
@@ -271,6 +336,9 @@ export class GameScene extends Phaser.Scene {
     this.setupCamera();
     this.layoutViewport();
     this.scale.on('resize', () => this.layoutViewport());
+    this.game.events.once('ready', () => {
+      this.time.delayedCall(0, () => this.layoutViewport());
+    });
     this.setupInput();
 
     // Bind cross-scene commands and DOM listeners exactly once. The Scene
@@ -299,30 +367,65 @@ export class GameScene extends Phaser.Scene {
     if (!GameScene.startModalCompleted) {
       this.waitingForStart = true;
       this.pendingStartPrompt = { previewSeed: world.seed };
+    } else {
+      this.beginGameplayLoop();
     }
 
     if (!this.scene.isActive('UIScene')) {
       this.scene.launch('UIScene');
     }
+    this.syncKeyboardForDom();
   }
 
-  /** Called from the start-game modal (first boot or new seed). */
-  beginPlay(seed?: number): void {
+  /** Called from the start-game modal (free play or campaign level). */
+  beginPlay(seed?: number, campaignLevelId?: number): void {
     GameScene.startModalCompleted = true;
     this.pendingStartPrompt = null;
-    const needsRestart =
-      seed !== undefined && seed !== this.worldSeed;
+
+    if (campaignLevelId !== undefined) {
+      const level = getCampaignLevel(campaignLevelId);
+      this.campaignLevelId = campaignLevelId;
+      this.campaignMajorsSurvived = 0;
+      GameScene.pendingCampaignLevel = campaignLevelId;
+      this.pendingSeed = level.seed;
+      this.waitingForStart = false;
+      this.syncKeyboardForDom();
+      this.scene.restart();
+      return;
+    }
+
+    this.campaignLevelId = null;
+    this.campaignMajorsSurvived = 0;
+    const needsRestart = seed !== undefined && seed !== this.worldSeed;
     if (needsRestart) {
       this.pendingSeed = seed;
+      GameScene.pendingCampaignLevel = null;
       this.waitingForStart = false;
+      this.syncKeyboardForDom();
       this.scene.restart();
       return;
     }
     this.waitingForStart = false;
+    this.raidSystem.forceEndRaid();
+    this.beginGameplayLoop();
+    this.syncKeyboardForDom();
+    this.syncUI();
+  }
+
+  /** Start raid scheduling and simulation pacing after the start modal. */
+  private beginGameplayLoop(): void {
+    if (this.gameplayStarted) return;
+    this.gameplayStarted = true;
+    this.autopilotTimerMs = 0;
+    this.raidSystem.startPeriodicRaids();
   }
 
   isWaitingForStart(): boolean {
     return this.waitingForStart;
+  }
+
+  hasSelectedUnit(): boolean {
+    return this.selectedUnit !== null;
   }
 
   getPendingStartPrompt(): StartGamePromptPayload | null {
@@ -330,12 +433,24 @@ export class GameScene extends Phaser.Scene {
     return this.pendingStartPrompt;
   }
 
+  /** Release WASD/arrow capture so HTML seed inputs receive every key. */
+  setKeyboardBlockedByUi(blocked: boolean): void {
+    this.uiModalBlocksKeyboard = blocked;
+    this.syncKeyboardForDom();
+  }
+
+  private syncKeyboardForDom(): void {
+    applyPhaserKeyboardForDom(
+      this.input.keyboard,
+      this.uiModalBlocksKeyboard || this.waitingForStart
+    );
+  }
+
   /** One-time bindings (see `eventsBound` guard in create). */
   private bindSceneEvents(): void {
     attachDomWheelZoom(this.game, (point, deltaY) =>
       this.zoomFromWheel(point, deltaY)
     );
-
     this.events.on(GAME_EVENTS.setPlacementMode, (mode: PlacementMode) => {
       if (mode !== 'none') {
         const discount = marketDiscount(this.buildings);
@@ -379,6 +494,97 @@ export class GameScene extends Phaser.Scene {
     return { w: this.scale.width, h: this.scale.height };
   }
 
+  /** Screen pointer → map world space (viewport + zoom aware). */
+  private pointerWorld(pointer: Phaser.Input.Pointer): { x: number; y: number } {
+    return this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+  }
+
+  /** Called from UIScene — map input does not reach this scene's input plugin. */
+  onMapPointerDown(pointer: Phaser.Input.Pointer): void {
+    if (pointerInHudZone(pointer.x, pointer.y, this.hudDims())) return;
+
+    this.panStart = { x: pointer.x, y: pointer.y };
+    this.cameraStart = {
+      x: this.cameras.main.scrollX,
+      y: this.cameras.main.scrollY,
+    };
+
+    if (pointer.rightButtonDown() && !pointer.leftButtonDown()) {
+      this.pendingRightDeselect = true;
+      this.panCandidate = false;
+      return;
+    }
+
+    if (isMiddlePanButton(pointer) || (pointer.leftButtonDown() && this.spaceHeld)) {
+      this.isPanning = true;
+      this.panCandidate = false;
+      this.pendingRightDeselect = false;
+      return;
+    }
+
+    if (pointer.leftButtonDown()) {
+      this.panCandidate = true;
+    }
+  }
+
+  onMapPointerMove(pointer: Phaser.Input.Pointer): void {
+    const dx = pointer.x - this.panStart.x;
+    const dy = pointer.y - this.panStart.y;
+    if (
+      this.panCandidate &&
+      !this.isPanning &&
+      pointer.leftButtonDown() &&
+      !pointerInHudZone(pointer.x, pointer.y, this.hudDims())
+    ) {
+      if (shouldStartLeftDragPan(pointer, this.spaceHeld, dx, dy)) {
+        this.isPanning = true;
+      }
+    }
+    if (
+      this.pendingRightDeselect &&
+      !this.isPanning &&
+      pointer.rightButtonDown() &&
+      !pointerInHudZone(pointer.x, pointer.y, this.hudDims())
+    ) {
+      if (shouldStartRightDragPan(pointer, dx, dy)) {
+        this.isPanning = true;
+        this.pendingRightDeselect = false;
+      }
+    }
+
+    if (this.isPanning && pointer.isDown) {
+      setPanFromDrag(
+        this.cameras.main,
+        pointer.x - this.panStart.x,
+        pointer.y - this.panStart.y,
+        this.cameraStart.x,
+        this.cameraStart.y
+      );
+      return;
+    }
+
+    if (!pointerInHudZone(pointer.x, pointer.y, this.hudDims())) {
+      this.updateHoverTile(pointer);
+    }
+  }
+
+  onMapPointerUp(pointer: Phaser.Input.Pointer): void {
+    const wasPanning = this.isPanning;
+    const rightDeselect = this.pendingRightDeselect && !wasPanning;
+    this.isPanning = false;
+    this.panCandidate = false;
+    this.pendingRightDeselect = false;
+
+    if (wasPanning) return;
+    if (pointerInHudZone(pointer.x, pointer.y, this.hudDims())) return;
+    if (rightDeselect) {
+      this.clearMapSelection();
+      return;
+    }
+    if (isMiddlePanButton(pointer)) return;
+    this.handleTileClick(pointer);
+  }
+
   private syncPrestige(): void {
     // Fieldable heroes = reputation prestige slots PLUS the capacity of every
     // guild hall you've paid for. Without the hall term, a recruited hero would
@@ -393,28 +599,21 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateKeyboardPan(delta: number): void {
-    const keys = this.panKeys;
-    if (!keys) return;
-    const speed = (420 * delta) / 1000;
-    let dx = 0;
-    let dy = 0;
-    if (keys.w.isDown || keys.up.isDown) dy -= speed;
-    if (keys.s.isDown || keys.down.isDown) dy += speed;
-    if (keys.a.isDown || keys.left.isDown) dx -= speed;
-    if (keys.d.isDown || keys.right.isDown) dx += speed;
-    if (dx !== 0 || dy !== 0) {
-      panCamera(this.cameras.main, dx, dy);
-    }
+    const pan = this.mapKeyboardPan?.deltaForFrame(delta);
+    if (!pan || (pan.dx === 0 && pan.dy === 0)) return;
+    panCamera(this.cameras.main, pan.dx, pan.dy);
   }
 
   private setupCamera(): void {
     const cam = this.cameras.main;
-    const bounds = getMapScreenBounds(200);
-    cam.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
     cam.setZoom(DEFAULT_ZOOM);
   }
 
-  /** Match camera to play area between HUD gutters (map does not draw under panels). */
+  /** Match camera to play area (full width; side HUD panels overlay the map). */
+  relayoutMap(): void {
+    this.layoutViewport();
+  }
+
   private layoutViewport(): void {
     const w = this.scale.width;
     const h = this.scale.height;
@@ -422,35 +621,26 @@ export class GameScene extends Phaser.Scene {
     const vp = mapViewportInsets(w, h);
 
     const preserveCenter = this.cameraViewportReady;
-    const worldCx = preserveCenter
-      ? cam.scrollX + cam.width / (2 * cam.zoom)
-      : 0;
-    const worldCy = preserveCenter
-      ? cam.scrollY + cam.height / (2 * cam.zoom)
-      : 0;
+    const focus = preserveCenter ? cameraViewportWorldCenter(cam) : null;
 
-    cam.setViewport(vp.left, vp.top, vp.width, vp.height);
-
-    if (!this.cameraViewportReady) {
-      centerCameraOnTile(cam, this.castleTileFocus.x, this.castleTileFocus.y);
-      this.cameraViewportReady = true;
-    } else {
-      cam.setScroll(
-        worldCx - cam.width / (2 * cam.zoom),
-        worldCy - cam.height / (2 * cam.zoom)
-      );
-    }
+    applyCameraViewport(cam, vp);
+    syncCameraBounds(cam);
 
     if (!this.userAdjustedZoom) {
-      const fitZoom = zoomToFitViewport(vp.width, vp.height);
-      setCameraZoom(cam, fitZoom);
-      if (!preserveCenter) {
-        centerCameraOnTile(cam, this.castleTileFocus.x, this.castleTileFocus.y);
-      }
+      setCameraZoom(cam, zoomToFitViewport(vp.width, vp.height));
     }
 
-    this.viewportFill.setPosition(w / 2, h / 2);
-    this.viewportFill.setSize(w, h);
+    if (!preserveCenter || !focus) {
+      centerMapInViewport(cam);
+      this.cameraViewportReady = true;
+    } else {
+      const next = scrollForWorldCenter(cam, focus.x, focus.y);
+      cam.setScroll(next.scrollX, next.scrollY);
+      clampCameraScroll(cam);
+    }
+
+    this.viewportFill.setPosition(cam.width / 2, cam.height / 2);
+    this.viewportFill.setSize(cam.width, cam.height);
   }
 
   zoomFromWheel(pointer: ScreenPointer, deltaY: number): void {
@@ -470,6 +660,7 @@ export class GameScene extends Phaser.Scene {
     const kb = this.input.keyboard;
     const spaceKey = kb?.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     spaceKey?.on('down', () => {
+      if (isDomTextInputFocused()) return;
       this.spaceHeld = true;
     });
     spaceKey?.on('up', () => {
@@ -477,84 +668,46 @@ export class GameScene extends Phaser.Scene {
     });
 
     if (kb) {
-      this.panKeys = kb.addKeys({
-        up: Phaser.Input.Keyboard.KeyCodes.UP,
-        down: Phaser.Input.Keyboard.KeyCodes.DOWN,
-        left: Phaser.Input.Keyboard.KeyCodes.LEFT,
-        right: Phaser.Input.Keyboard.KeyCodes.RIGHT,
-        w: 'W',
-        a: 'A',
-        s: 'S',
-        d: 'D',
-      }) as GameScene['panKeys'];
+      kb.clearCaptures();
+      this.keyboardFocusGuardCleanup?.();
+      this.keyboardFocusGuardCleanup = bindPhaserKeyboardFocusGuard(
+        kb,
+        () => this.uiModalBlocksKeyboard || this.waitingForStart
+      );
+      this.syncKeyboardForDom();
     }
 
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (pointerInHudZone(pointer.x, pointer.y, this.hudDims())) return;
+    this.mapKeyboardPanCleanup?.();
+    this.mapKeyboardPan?.destroy();
+    this.mapKeyboardPan = new MapKeyboardPan(
+      () =>
+        this.gameOver ||
+        this.campaignVictory ||
+        this.waitingForStart ||
+        this.uiModalBlocksKeyboard
+    );
+    this.mapKeyboardPanCleanup = () => {
+      this.mapKeyboardPan?.destroy();
+      this.mapKeyboardPan = undefined;
+    };
+  }
 
-      this.panStart = { x: pointer.x, y: pointer.y };
-      this.cameraStart = {
-        x: this.cameras.main.scrollX,
-        y: this.cameras.main.scrollY,
-      };
-
-      if (isPanButton(pointer) || (pointer.leftButtonDown() && this.spaceHeld)) {
-        this.isPanning = true;
-        this.panCandidate = false;
-        return;
-      }
-
-      if (pointer.leftButtonDown()) {
-        this.panCandidate = true;
-      }
-    });
-
-    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      if (
-        this.panCandidate &&
-        !this.isPanning &&
-        pointer.leftButtonDown() &&
-        !pointerInHudZone(pointer.x, pointer.y, this.hudDims())
-      ) {
-        const dx = pointer.x - this.panStart.x;
-        const dy = pointer.y - this.panStart.y;
-        if (shouldStartLeftDragPan(pointer, this.spaceHeld, dx, dy)) {
-          this.isPanning = true;
-        }
-      }
-
-      if (this.isPanning && pointer.isDown) {
-        setPanFromDrag(
-          this.cameras.main,
-          pointer.x - this.panStart.x,
-          pointer.y - this.panStart.y,
-          this.cameraStart.x,
-          this.cameraStart.y
-        );
-        return;
-      }
-
-      if (!pointerInHudZone(pointer.x, pointer.y, this.hudDims())) {
-        this.updateHoverTile(pointer);
-      }
-    });
-
-    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
-      const wasPanning = this.isPanning;
-      this.isPanning = false;
-      this.panCandidate = false;
-
-      if (wasPanning) return;
-      if (pointerInHudZone(pointer.x, pointer.y, this.hudDims())) return;
-      if (isPanButton(pointer)) return;
-      this.handleTileClick(pointer);
-    });
-
+  /** Runs every frame so hover works even when UIScene owns the top input layer. */
+  private pollMapHover(): void {
+    const pointer = this.game.input.activePointer;
+    if (pointerInHudZone(pointer.x, pointer.y, this.hudDims())) {
+      this.mapSystem.clearHoverTile();
+      this.mapSystem.clearPlacementPreview();
+      this.cloudLayer?.resetFade();
+      return;
+    }
+    this.updateHoverTile(pointer);
   }
 
   private updateHoverTile(pointer: Phaser.Input.Pointer): void {
-    this.cloudLayer?.updateHover(pointer.x, pointer.y);
-    const iso = this.mapSystem.screenToTile(pointer.worldX, pointer.worldY);
+    const world = this.pointerWorld(pointer);
+    this.cloudLayer?.updatePointer(world.x, world.y);
+    const iso = this.mapSystem.screenToTile(world.x, world.y);
     if (this.hoverTile?.x === iso.x && this.hoverTile?.y === iso.y) return;
     this.hoverTile = iso;
 
@@ -567,10 +720,10 @@ export class GameScene extends Phaser.Scene {
       });
     } else {
       this.mapSystem.clearPlacementPreview();
-      if (this.hasElementAt(iso.x, iso.y)) {
-        this.mapSystem.setHoverTile(iso.x, iso.y);
-      } else {
+      if (!this.mapSystem.getTerrainAt(iso.x, iso.y)) {
         this.mapSystem.clearHoverTile();
+      } else {
+        this.mapSystem.setHoverTile(iso.x, iso.y, this.hasElementAt(iso.x, iso.y));
       }
     }
   }
@@ -579,24 +732,67 @@ export class GameScene extends Phaser.Scene {
   private hasElementAt(tileX: number, tileY: number): boolean {
     if (getBuildingAt(this.buildings, tileX, tileY)) return true;
     if (getTowerAt(this.towerSystem.getTowers(), tileX, tileY)) return true;
+    if (this.flagSystem.getAt(tileX, tileY)) return true;
     const onTile = (e: { tileX: number; tileY: number }) =>
       Math.floor(e.tileX) === tileX && Math.floor(e.tileY) === tileY;
     if (this.npcSystem.getNpcs().some((n) => n.alive && onTile(n))) return true;
-    if (this.raidSystem.getAliveEnemies().some(onTile)) return true;
+    if (
+      this.raidSystem.getAliveEnemies().some(onTile) ||
+      this.poiGuardSystem.getAliveGuards().some(onTile)
+    ) {
+      return true;
+    }
     if (this.poiSystem.getAt(tileX, tileY)) return true;
+    const tax = this.taxCollector.getTilePosition();
+    if (Math.floor(tax.x) === tileX && Math.floor(tax.y) === tileY) {
+      return true;
+    }
     return false;
   }
 
+  private clearMapSelection(): void {
+    this.selectedUnit = null;
+    this.mapSystem.clearSelectedTile();
+    this.mapSystem.clearPlacementPreview();
+    this.syncUI();
+  }
+
+  private mapEnemiesForInspect() {
+    return [
+      ...this.raidSystem.getAliveEnemies(),
+      ...(this.raidSystem.isActive()
+        ? []
+        : this.poiGuardSystem.getAliveGuards()),
+    ];
+  }
+
+  private resolveSelectedUnitCard(): SelectedUnitCard | null {
+    if (!this.selectedUnit) return null;
+    if (this.selectedUnit.kind === 'npc') {
+      const npc = this.npcSystem
+        .getNpcs()
+        .find((n) => n.id === this.selectedUnit!.id);
+      if (!npc || !npc.alive) return null;
+      return describeSelectedNpc(npc, this.npcSystem.getBehaviorLabel(npc));
+    }
+    const enemy = this.mapEnemiesForInspect().find(
+      (e) => e.id === this.selectedUnit!.id
+    );
+    if (!enemy || enemy.hp <= 0) return null;
+    return describeSelectedEnemy(enemy, enemyUnitContext(enemy.id));
+  }
+
   private handleTileClick(pointer: Phaser.Input.Pointer): void {
-    const iso = this.mapSystem.screenToTile(pointer.worldX, pointer.worldY);
+    const world = this.pointerWorld(pointer);
+    const iso = this.mapSystem.screenToTile(world.x, world.y);
     const building = getBuildingAt(this.buildings, iso.x, iso.y);
     const tower = getTowerAt(this.towerSystem.getTowers(), iso.x, iso.y);
-    const hero = this.npcSystem
-      .getActiveNpcs()
-      .find(
-        (n) => Math.floor(n.tileX) === iso.x && Math.floor(n.tileY) === iso.y
-      );
-    if (hero) this.selectedHeroId = hero.id;
+    this.selectedUnit = findUnitAtTile(
+      iso.x,
+      iso.y,
+      this.npcSystem.getNpcs(),
+      this.mapEnemiesForInspect()
+    );
     this.mapSystem.setSelectedTile(iso.x, iso.y, {
       isBuilding: !!(building || tower),
     });
@@ -701,6 +897,7 @@ export class GameScene extends Phaser.Scene {
             this.npcSystem.getDefenderForTower(towerNow.id)
           )
         : null,
+      tileInfo: this.buildSelectedTileInfo(iso.x, iso.y),
     });
   }
 
@@ -725,13 +922,15 @@ export class GameScene extends Phaser.Scene {
   }
 
   update(time: number, delta: number): void {
-    if (this.gameOver || this.waitingForStart) return;
+    if (this.gameOver || this.campaignVictory || this.waitingForStart) return;
 
     if (!this.raidSystem.isActive()) {
       tickReputationRecovery(this.simulation.reputation, delta);
     }
 
     this.updateKeyboardPan(delta);
+    this.cloudLayer?.updateWind(delta);
+    this.pollMapHover();
 
     const placed = this.settlementSystem.update(
       delta,
@@ -746,6 +945,7 @@ export class GameScene extends Phaser.Scene {
       this.raidSystem.isActive() || this.raidSystem.isTelegraphing();
     if (raidShelter !== this.lastRaidShelter) {
       this.taxCollector.setRaidActive(raidShelter, castleTile);
+      this.ambientLife.setRaidHidden(raidShelter);
       this.lastRaidShelter = raidShelter;
     }
     this.taxCollector.update(
@@ -754,6 +954,10 @@ export class GameScene extends Phaser.Scene {
       castleTile,
       this.simulation.resources
     );
+    if (placed) {
+      this.ambientLife.reconcile(this.buildings, this.worldSeed);
+    }
+    this.ambientLife.update(delta, this.buildings);
     if (placed) this.syncUI();
 
     if (Math.floor(time / 500) !== Math.floor((time - delta) / 500)) {
@@ -766,8 +970,15 @@ export class GameScene extends Phaser.Scene {
       this.towerSystem.getTowers()
     );
 
-    const enemies = this.raidSystem.getAliveEnemies();
+    const raidActive = this.raidSystem.isActive();
+    const enemies = [
+      ...this.raidSystem.getAliveEnemies(),
+      ...(raidActive ? [] : this.poiGuardSystem.getAliveGuards()),
+    ];
     this.npcSystem.update(delta, enemies);
+    if (!raidActive) {
+      this.poiGuardSystem.update(delta, false);
+    }
     this.raidSystem.update(
       delta,
       this.buildings,
@@ -860,16 +1071,43 @@ export class GameScene extends Phaser.Scene {
   }
 
   private triggerGameOver(): void {
-    if (this.gameOver) return;
+    if (this.gameOver || this.campaignVictory) return;
     this.gameOver = true;
     this.placementMode = 'none';
     this.raidSystem.forceEndRaid();
     this.showGameOverDim();
+    const level =
+      this.campaignLevelId !== null
+        ? getCampaignLevel(this.campaignLevelId)
+        : null;
     this.events.emit(GAME_EVENTS.gameOver, {
       gold: this.simulation.resources.gold,
       population: Math.floor(this.simulation.resources.population),
       worldSeed: this.worldSeed,
+      campaignLevel: level
+        ? { id: level.id, name: level.name }
+        : undefined,
     });
+    this.syncUI();
+  }
+
+  private triggerCampaignVictory(): void {
+    if (this.campaignVictory || this.gameOver || !this.campaignLevelId) return;
+    this.campaignVictory = true;
+    this.placementMode = 'none';
+    this.raidSystem.forceEndRaid();
+    const level = getCampaignLevel(this.campaignLevelId);
+    completeCampaignLevel(level.id);
+    this.showGameOverDim();
+    const payload: CampaignCompletePayload = {
+      levelId: level.id,
+      levelName: level.name,
+      nextLevelId: nextCampaignLevelId(level.id),
+      worldSeed: this.worldSeed,
+      gold: this.simulation.resources.gold,
+      majorsSurvived: this.campaignMajorsSurvived,
+    };
+    this.events.emit(GAME_EVENTS.campaignComplete, payload);
     this.syncUI();
   }
 
@@ -900,9 +1138,53 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  respawnTown(seed?: number): void {
-    this.pendingSeed = seed;
+  respawnTown(seed?: number, campaignLevelId?: number): void {
+    if (campaignLevelId !== undefined) {
+      GameScene.pendingCampaignLevel = campaignLevelId;
+      this.pendingSeed = getCampaignLevel(campaignLevelId).seed;
+    } else {
+      GameScene.pendingCampaignLevel = null;
+      this.pendingSeed = seed;
+    }
     this.scene.restart();
+  }
+
+  /** Leave campaign and open free play with an optional seed. */
+  restartFreePlay(seed?: number): void {
+    this.campaignLevelId = null;
+    this.campaignMajorsSurvived = 0;
+    GameScene.pendingCampaignLevel = null;
+    this.pendingSeed = seed;
+    GameScene.startModalCompleted = true;
+    this.scene.restart();
+  }
+
+  private buildSelectedTileInfo(tileX: number, tileY: number) {
+    const terrain = this.mapSystem.getTerrainAt(tileX, tileY);
+    const front = getRaidFront(tileX, tileY);
+    const tax = this.taxCollector.getTilePosition();
+    const onTile = (tileX: number, tileY: number, e: { tileX: number; tileY: number }) =>
+      Math.floor(e.tileX) === tileX && Math.floor(e.tileY) === tileY;
+    const poi = this.poiSystem.getAt(tileX, tileY);
+    const flag = this.flagSystem.getAt(tileX, tileY);
+    return describeSelectedTile({
+      tileX,
+      tileY,
+      terrain,
+      reachable: this.mapSystem.isReachable(tileX, tileY),
+      invasionFront: front ? FRONT_LABELS[front] : null,
+      flag: flag?.type ?? null,
+      poi: poi ? { kind: poi.kind, discovered: poi.discovered } : null,
+      heroes: this.npcSystem
+        .getNpcs()
+        .filter((n) => n.alive && onTile(tileX, tileY, n))
+        .map((n) => ({ name: n.name, class: n.class })),
+      enemyCount: this.raidSystem
+        .getAliveEnemies()
+        .filter((e) => onTile(tileX, tileY, e)).length,
+      taxCollectorHere:
+        Math.floor(tax.x) === tileX && Math.floor(tax.y) === tileY,
+    });
   }
 
   private buildDebugLine(): string {
@@ -918,7 +1200,17 @@ export class GameScene extends Phaser.Scene {
   }
 
   syncUI(): void {
-    this.buildingSystem.syncLabels(this.cameras.main.zoom, this.buildings);
+    if (this.selectedUnit && !this.resolveSelectedUnitCard()) {
+      this.selectedUnit = null;
+    }
+
+    const zoom = this.cameras.main.zoom;
+    this.buildingSystem.syncLabels(zoom, this.buildings);
+    this.npcSystem.syncWorldLabels(zoom);
+    this.towerSystem.syncWorldLabels(zoom);
+    this.taxCollector.syncWorldLabels(zoom);
+    this.poiSystem.syncWorldLabels(zoom);
+    this.lootSystem.syncWorldLabels(zoom);
     const raid = this.raidSystem.getRaid();
     const peace = this.raidSystem.getPeaceProgress();
     const discount = marketDiscount(this.buildings);
@@ -952,6 +1244,9 @@ export class GameScene extends Phaser.Scene {
               : null;
           })()
         : null;
+    const selectedTileInfo = selected
+      ? this.buildSelectedTileInfo(selected.x, selected.y)
+      : null;
 
     const goldNow = this.simulation.resources.gold;
     const now = this.time.now;
@@ -994,7 +1289,7 @@ export class GameScene extends Phaser.Scene {
         type: b.type,
         guildLevel: b.guildLevel ?? null,
       })),
-      raidActive: this.raidSystem.isActive() || this.raidSystem.isTelegraphing(),
+      raidActive: this.raidSystem.isActive(),
       raidTelegraphing: this.raidSystem.isTelegraphing(),
       raidName: raid?.name ?? null,
       raidFront: raid ? FRONT_LABELS[raid.front] : null,
@@ -1017,9 +1312,18 @@ export class GameScene extends Phaser.Scene {
       selectedBuilding,
       selectedTower,
       selectedTile: selected ? { x: selected.x, y: selected.y } : null,
-      selectedHeroId: this.selectedHeroId,
+      selectedTileInfo,
+      selectedUnit: this.resolveSelectedUnitCard(),
       autopilotEnabled: this.autopilotEnabled,
       gameOver: this.gameOver,
+      campaign: this.campaignLevelId
+        ? {
+            levelId: this.campaignLevelId,
+            levelName: getCampaignLevel(this.campaignLevelId).name,
+            majorsSurvived: this.campaignMajorsSurvived,
+            majorsRequired: CAMPAIGN_MAJORS_TO_WIN,
+          }
+        : null,
       worldSeed: this.worldSeed,
       zoomLevel: this.cameras.main.zoom,
       poisFound: this.poiSystem.getPois().filter((p) => p.discovered).length,

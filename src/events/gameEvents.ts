@@ -1,6 +1,8 @@
 import type { PlacementMode } from '@/systems/map';
 import type { SelectedBuildingInfo } from '@/simulation/buildingInfo';
 import type { SelectedTowerInfo } from '@/simulation/towerInfo';
+import type { SelectedTileInfo } from '@/ui/tileInspect';
+import type { SelectedUnitCard } from '@/simulation/unitInspect';
 import type { TaxCollectorStatus } from '@/systems/taxCollectorLogic';
 import type { NpcClass, NpcBehavior, Personality, NpcStats } from '@/entities/NPC';
 import type { BuildingType } from '@/entities/Building';
@@ -26,6 +28,7 @@ export const GAME_EVENTS = {
   promptStartGame: 'prompt-start-game',
   raidTelegraph: 'raid-telegraph',
   raidStarted: 'raid-started',
+  campaignComplete: 'campaign-complete',
 } as const;
 
 export interface HeroCardData {
@@ -81,9 +84,16 @@ export interface SimUpdatePayload {
   selectedBuilding: SelectedBuildingInfo | null;
   selectedTower: SelectedTowerInfo | null;
   selectedTile: { x: number; y: number } | null;
-  selectedHeroId: string | null;
+  selectedTileInfo: SelectedTileInfo | null;
+  selectedUnit: SelectedUnitCard | null;
   autopilotEnabled: boolean;
   gameOver: boolean;
+  campaign: {
+    levelId: number;
+    levelName: string;
+    majorsSurvived: number;
+    majorsRequired: number;
+  } | null;
   worldSeed: number;
   zoomLevel: number;
   poisFound: number;
@@ -101,6 +111,7 @@ export interface TileSelectedPayload {
   y: number;
   building: SelectedBuildingInfo | null;
   tower: SelectedTowerInfo | null;
+  tileInfo: SelectedTileInfo | null;
 }
 
 export interface PlacementHoverPayload {
@@ -121,6 +132,16 @@ export interface GameOverPayload {
   gold: number;
   population: number;
   worldSeed: number;
+  campaignLevel?: { id: number; name: string };
+}
+
+export interface CampaignCompletePayload {
+  levelId: number;
+  levelName: string;
+  nextLevelId: number | null;
+  worldSeed: number;
+  gold: number;
+  majorsSurvived: number;
 }
 
 export interface RaidTelegraphPayload {

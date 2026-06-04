@@ -12,6 +12,7 @@ import {
   type RaidFront,
 } from '@/utils/terrainConnectivity';
 import { isRoadTerrain, type TerrainType } from '@/world/terrain';
+import { applyCoastalBeaches } from '@/world/beaches';
 import {
   applyDeepWater,
   carveInvasionRoads,
@@ -128,11 +129,25 @@ function clearMountainsNear(
   }
 }
 
-function edgeHeightBoost(x: number, y: number): number {
-  const nx = x / MAP_WIDTH;
-  const ny = y / MAP_HEIGHT;
-  const edge = Math.min(nx, ny, 1 - nx, 1 - ny);
-  return Math.min(0.16, edge * 0.6);
+/** Wobbled distance to map rim — breaks perfect rectangular coastlines. */
+function wobbledBorderDistance(
+  x: number,
+  y: number,
+  seed: number,
+  amplitude = 9
+): number {
+  const raw = Math.min(x, y, MAP_WIDTH - 1 - x, MAP_HEIGHT - 1 - y);
+  const wobble = (fbm((x / MAP_WIDTH) * 4.2, (y / MAP_HEIGHT) * 4.2, 3, seed + 7711) - 0.5) * amplitude;
+  return Math.max(0, raw + wobble);
+}
+
+/** Pull height down near the sea rim so ocean meets the map edge organically. */
+function coastalShelfDepression(x: number, y: number, seed: number): number {
+  const d = wobbledBorderDistance(x, y, seed, 10);
+  const shelf = 18;
+  if (d >= shelf) return 0;
+  const t = 1 - d / shelf;
+  return -0.42 * t * t;
 }
 
 /** Extra lift on N/S and E/W rims so two invasion axes stay open. */
@@ -153,7 +168,7 @@ function generateHeightMap(seed: number): number[][] {
       const ny = y / MAP_HEIGHT;
       const h =
         fbm(nx * 3.2, ny * 3.2, 5, seed) +
-        edgeHeightBoost(x, y) +
+        coastalShelfDepression(x, y, seed) +
         axisCorridorBoost(x, y);
       row.push(h);
     }
@@ -255,6 +270,28 @@ function scatterGrassHillocks(
   }
 }
 
+function countGrassForestNeighbors(
+  terrain: TerrainType[][],
+  reachable: boolean[][],
+  x: number,
+  y: number
+): { grass: number; forest: number } {
+  let grass = 0;
+  let forest = 0;
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      const tx = x + dx;
+      const ty = y + dy;
+      if (!inMapBounds(tx, ty) || !reachable[ty][tx]) continue;
+      const t = terrain[ty][tx];
+      if (t === 'grass') grass++;
+      else if (t === 'forest') forest++;
+    }
+  }
+  return { grass, forest };
+}
+
 function pickCastleTile(
   terrain: TerrainType[][],
   reachable: boolean[][]
@@ -267,11 +304,16 @@ function pickCastleTile(
   for (let y = 4; y < MAP_HEIGHT - 4; y++) {
     for (let x = 4; x < MAP_WIDTH - 4; x++) {
       if (!reachable[y][x]) continue;
-      if (terrain[y][x] !== 'grass' && terrain[y][x] !== 'hill') continue;
+      if (terrain[y][x] !== 'grass') continue;
 
       const distCenter = Math.abs(x - cx) + Math.abs(y - cy);
       const flatNeighbors = countReachableLandNeighbors(terrain, reachable, x, y);
-      const score = flatNeighbors * 4 - distCenter * 0.35;
+      const { grass, forest } = countGrassForestNeighbors(terrain, reachable, x, y);
+      const score =
+        flatNeighbors * 4 +
+        grass * 0.6 +
+        forest * 0.35 -
+        distCenter * 0.35;
       if (score > bestScore) {
         bestScore = score;
         best = { x, y };
@@ -279,6 +321,116 @@ function pickCastleTile(
     }
   }
   return best;
+}
+
+const CASTLE_ENVIRONS_RADIUS = 11;
+const CASTLE_PLAINS_RADIUS = 4;
+const CASTLE_MAX_NEAR_HILLS = 2;
+
+function castleEnvironsDist(
+  x: number,
+  y: number,
+  cx: number,
+  cy: number
+): number {
+  return Math.abs(x - cx) + Math.abs(y - cy);
+}
+
+function isCastleEnvironsProtected(t: TerrainType): boolean {
+  return (
+    t === 'water' ||
+    t === 'river' ||
+    t === 'bridge' ||
+    t === 'mountain' ||
+    isRoadTerrain(t)
+  );
+}
+
+/** Plains around the castle and a contiguous forest belt; strip most hills from the hub. */
+function shapeCastleEnvirons(
+  terrain: TerrainType[][],
+  castleTile: { x: number; y: number },
+  seed: number
+): void {
+  const { x: cx, y: cy } = castleTile;
+  const split =
+    (((seed * 131) ^ (cx * 17) ^ (cy * 23)) & 3) === 0
+      ? { dx: 1, dy: 0 }
+      : (((seed * 131) ^ (cx * 17) ^ (cy * 23)) & 3) === 1
+        ? { dx: 0, dy: 1 }
+        : (((seed * 131) ^ (cx * 17) ^ (cy * 23)) & 3) === 2
+          ? { dx: 1, dy: 1 }
+          : { dx: 1, dy: -1 };
+
+  const target: TerrainType[][] = terrain.map((row) => [...row]);
+
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    for (let x = 0; x < MAP_WIDTH; x++) {
+      const d = castleEnvironsDist(x, y, cx, cy);
+      if (d > CASTLE_ENVIRONS_RADIUS) continue;
+      const t = terrain[y][x];
+      if (isCastleEnvironsProtected(t)) continue;
+
+      if (d <= CASTLE_PLAINS_RADIUS) {
+        target[y][x] = 'grass';
+        continue;
+      }
+
+      const side = (x - cx) * split.dx + (y - cy) * split.dy;
+      const jitter =
+        (fbm(x / 7, y / 7, 2, seed + 4409) - 0.5) * 3.5;
+      target[y][x] = side + jitter >= 0 ? 'forest' : 'grass';
+    }
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    const next = target.map((row) => [...row]);
+    for (let y = 0; y < MAP_HEIGHT; y++) {
+      for (let x = 0; x < MAP_WIDTH; x++) {
+        const d = castleEnvironsDist(x, y, cx, cy);
+        if (d > CASTLE_ENVIRONS_RADIUS || d <= CASTLE_PLAINS_RADIUS) continue;
+        if (isCastleEnvironsProtected(terrain[y][x])) continue;
+        const forestN = countTerrainNeighbors(target, x, y, 'forest');
+        const grassN = countTerrainNeighbors(target, x, y, 'grass');
+        if (forestN >= 5) next[y][x] = 'forest';
+        else if (grassN >= 5) next[y][x] = 'grass';
+        else if (forestN > grassN) next[y][x] = 'forest';
+      }
+    }
+    for (let y = 0; y < MAP_HEIGHT; y++) {
+      for (let x = 0; x < MAP_WIDTH; x++) {
+        if (castleEnvironsDist(x, y, cx, cy) <= CASTLE_ENVIRONS_RADIUS) {
+          if (!isCastleEnvironsProtected(terrain[y][x])) {
+            target[y][x] = next[y][x];
+          }
+        }
+      }
+    }
+  }
+
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    for (let x = 0; x < MAP_WIDTH; x++) {
+      const d = castleEnvironsDist(x, y, cx, cy);
+      if (d > CASTLE_ENVIRONS_RADIUS) continue;
+      if (isCastleEnvironsProtected(terrain[y][x])) continue;
+      terrain[y][x] = target[y][x];
+    }
+  }
+
+  let hillsPlaced = 0;
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    for (let x = 0; x < MAP_WIDTH; x++) {
+      const d = castleEnvironsDist(x, y, cx, cy);
+      if (d < 8 || d > CASTLE_ENVIRONS_RADIUS) continue;
+      if (terrain[y][x] !== 'grass') continue;
+      if (hillsPlaced >= CASTLE_MAX_NEAR_HILLS) continue;
+      const r = ((x * 92837111) ^ (y * 689287499) ^ (seed * 131)) >>> 0;
+      if ((r % 1000) > 18) continue;
+      if (ridgeValue(x, y, seed) < 0.58) continue;
+      terrain[y][x] = 'hill';
+      hillsPlaced++;
+    }
+  }
 }
 
 function countReachableLandNeighbors(
@@ -449,12 +601,21 @@ export function generateWorld(seed = Date.now() % 100000): ProcGenResult {
     const invasionFronts = getActiveFronts(terrain, townReachable);
     if (invasionFronts.length < 2) continue;
 
-    applyDeepWater(terrain);
-    carveRivers(terrain, townReachable, trySeed);
+    applyDeepWater(terrain, trySeed);
     carveInvasionRoads(terrain, townReachable, castleTile, invasionFronts);
     scatterAncientPathRemnants(terrain, townReachable, castleTile, trySeed);
     applyMountains(terrain, heights, seaLevel, trySeed, castleTile);
     clearMountainsNear(terrain, castleTile.x, castleTile.y, 4);
+    shapeCastleEnvirons(terrain, castleTile, trySeed);
+    carveRivers(
+      terrain,
+      townReachable,
+      heights,
+      seaLevel,
+      trySeed,
+      castleTile
+    );
+    applyCoastalBeaches(terrain, heights, seaLevel, trySeed);
     const townReachableFinal = computeReachableFromTile(
       terrain,
       castleTile.x,

@@ -79,7 +79,7 @@ export class FlagSystem {
   }
 
   private renderFlag(flag: PlacedFlag): void {
-    const pos = this.map.worldPositionAt(flag.tileX + 0.5, flag.tileY + 0.5);
+    const pos = this.map.worldPositionAt(flag.tileX, flag.tileY);
     const container = this.scene.add.container(pos.x, pos.y);
     const pole = this.scene.add.rectangle(0, -4, 3, 20, 0x5c4d3c).setOrigin(0.5, 1);
     const cloth = this.scene.add.triangle(

@@ -6,6 +6,7 @@ import type { Resources } from '@/simulation/resources';
 import { canAfford, spendGold } from '@/simulation/resources';
 import type { NpcSystem } from './npcs';
 import { addTowerArt } from '@/graphics/settlementArt';
+import { createWorldLabel, syncContainerLabels } from '@/graphics/textQuality';
 
 const TOWER_BODY = { w: 26, h: 38 };
 
@@ -60,8 +61,8 @@ export class TowerSystem {
     if (now - tower.lastFireMs < tower.cooldownMs) return 0;
     tower.lastFireMs = now;
     this.combatVfx?.showTowerShot(
-      tower.tileX + 0.5,
-      tower.tileY + 0.5,
+      tower.tileX,
+      tower.tileY,
       targetTileX,
       targetTileY,
       tower.damage
@@ -70,21 +71,24 @@ export class TowerSystem {
   }
 
   private renderTower(tower: Tower): void {
-    const pos = this.map.worldPositionAt(tower.tileX + 0.5, tower.tileY + 0.5);
+    const pos = this.map.worldPositionAt(tower.tileX, tower.tileY);
     const container = this.scene.add.container(pos.x, pos.y);
     const { w, h } = TOWER_BODY;
-    addTowerArt(this.scene, container, w, h);
-    const label = this.scene.add
-      .text(0, -h - 8, 'Watchtower', {
-        fontSize: '10px',
-        color: '#f1faee',
-        fontStyle: 'bold',
-        stroke: '#22223b',
-        strokeThickness: 2,
-      })
-      .setOrigin(0.5, 1);
+    addTowerArt(this.scene, container, w, h, tower.tileX, tower.tileY);
+    const label = createWorldLabel(
+      this.scene,
+      0,
+      -h - 8,
+      'Watchtower'
+    ).setOrigin(0.5, 1);
     container.add(label);
     container.setDepth(this.map.depthAt(tower.tileX, tower.tileY) + 2);
     this.sprites.set(tower.id, container);
+  }
+
+  syncWorldLabels(cameraZoom: number): void {
+    for (const container of this.sprites.values()) {
+      syncContainerLabels(container, cameraZoom);
+    }
   }
 }

@@ -18,6 +18,10 @@ import type { NpcSystem } from './npcs';
 import type { BuildingSystem } from './buildings';
 import type { TowerSystem } from './towers';
 import { moveToward, moveTowardCardinal } from '@/utils/gridMovement';
+import {
+  lerpSmoothScreenPos,
+  type SmoothScreenPos,
+} from '@/utils/smoothWorldPos';
 import { GAME_EVENTS } from '@/events/gameEvents';
 import {
   findTilePathWithCost,
@@ -83,10 +87,15 @@ export class RaidSystem {
   private enemyPaths = new Map<string, { x: number; y: number }[]>();
   private pathReplanAt = new Map<string, number>();
   private pathStuckAt = new Map<string, number>();
+  private displayPos = new Map<string, SmoothScreenPos>();
   private castleGoalX = 0;
   private castleGoalY = 0;
   private lootSystem?: LootDropSystem;
-  private onRaidEnd?: (metrics: RaidMetrics, raidName: string) => void;
+  private onRaidEnd?: (
+    metrics: RaidMetrics,
+    raidName: string,
+    isMajor: boolean
+  ) => void;
   private skirmishCount = 0;
   /** Major raids launched so far this run — drives difficulty escalation. */
   private majorRaidCount = 0;
@@ -102,7 +111,14 @@ export class RaidSystem {
   ) {}
 
   startPeriodicRaids(): void {
+    this.stopScheduling();
     this.scheduleNextRaid(18_000);
+  }
+
+  /** Cancel pending raid timers (e.g. while the start modal is open). */
+  stopScheduling(): void {
+    this.peaceTimer?.remove();
+    this.peaceTimer = undefined;
   }
 
   private scheduleNextRaid(delayMs: number): void {
@@ -118,7 +134,9 @@ export class RaidSystem {
     });
   }
 
-  setOnRaidEnd(cb: (metrics: RaidMetrics, raidName: string) => void): void {
+  setOnRaidEnd(
+    cb: (metrics: RaidMetrics, raidName: string, isMajor: boolean) => void
+  ): void {
     this.onRaidEnd = cb;
   }
 
@@ -236,8 +254,8 @@ export class RaidSystem {
       const hp = resolveEnemyHp(baseHp, kind);
       const e: RaidEnemy = {
         id: `enemy_${++enemyCounter}`,
-        tileX: sp.x + 0.5,
-        tileY: sp.y + 0.5,
+        tileX: sp.x,
+        tileY: sp.y,
         hp,
         maxHp: hp,
         kind,
@@ -387,7 +405,7 @@ export class RaidSystem {
     }
 
     for (const enemy of living) {
-      this.syncEnemySprite(enemy);
+      this.syncEnemySprite(enemy, deltaMs);
     }
   }
 
@@ -414,7 +432,7 @@ export class RaidSystem {
     this.enemyPaths.clear();
     this.pathReplanAt.clear();
     this.pathStuckAt.clear();
-    this.onRaidEnd?.(metrics, raid.name);
+    this.onRaidEnd?.(metrics, raid.name, raid.isMajor);
   }
 
   private refreshCastleGoal(buildings: Building[]): void {
@@ -431,8 +449,8 @@ export class RaidSystem {
       this.castleGoalX = spot.x;
       this.castleGoalY = spot.y;
     } else {
-      this.castleGoalX = this.castleTile.x + 0.5;
-      this.castleGoalY = this.castleTile.y + 1.5;
+      this.castleGoalX = this.castleTile.x;
+      this.castleGoalY = this.castleTile.y + 1;
     }
   }
 
@@ -478,7 +496,7 @@ export class RaidSystem {
       const raw = findTilePathWithCost(sx, sy, gx, gy, moveCost);
       if (raw.length > 0) {
         // Keep the cost-optimal grid path — LOS smoothing cuts corners off roads.
-        path = raw.map((t) => ({ x: t.x + 0.5, y: t.y + 0.5 }));
+        path = raw.map((t) => ({ x: t.x, y: t.y }));
         this.enemyPaths.set(enemy.id, path);
         this.pathStuckAt.set(enemy.id, now);
       }
@@ -516,8 +534,8 @@ export class RaidSystem {
       if (step) {
         moveToward(
           enemy,
-          step.x + 0.5,
-          step.y + 0.5,
+          step.x,
+          step.y,
           speed,
           deltaMs,
           canStep
@@ -590,24 +608,34 @@ export class RaidSystem {
       1
     );
     container.add([shape, hpBg, hpFill]);
-    container.setDepth(
-      this.map.depthAt(Math.floor(enemy.tileX), Math.floor(enemy.tileY)) + 5
-    );
+    container.setDepth(this.stableEnemyDepth(enemy));
     this.enemySprites.set(enemy.id, container);
+    this.displayPos.set(enemy.id, { x: pos.x, y: pos.y });
   }
 
-  private syncEnemySprite(enemy: RaidEnemy): void {
+  private stableEnemyDepth(enemy: RaidEnemy): number {
+    return this.map.depthAt(Math.round(enemy.tileX), Math.round(enemy.tileY)) + 5;
+  }
+
+  private syncEnemySprite(enemy: RaidEnemy, deltaMs: number): void {
     const sprite = this.enemySprites.get(enemy.id);
     if (!sprite) return;
-    const pos = this.map.worldPositionAt(enemy.tileX, enemy.tileY);
-    sprite.setPosition(pos.x, pos.y);
-    sprite.setDepth(this.map.depthAt(Math.floor(enemy.tileX), Math.floor(enemy.tileY)) + 5);
+    const target = this.map.worldPositionAt(enemy.tileX, enemy.tileY);
+    let smooth = this.displayPos.get(enemy.id);
+    if (!smooth) {
+      smooth = { x: target.x, y: target.y };
+      this.displayPos.set(enemy.id, smooth);
+    }
+    lerpSmoothScreenPos(smooth, target.x, target.y, deltaMs, 16);
+    sprite.setPosition(smooth.x, smooth.y);
+    sprite.setDepth(this.stableEnemyDepth(enemy));
   }
 
   private removeEnemySprite(id: string): void {
     const sprite = this.enemySprites.get(id);
     sprite?.destroy();
     this.enemySprites.delete(id);
+    this.displayPos.delete(id);
     this.enemyPaths.delete(id);
     this.pathReplanAt.delete(id);
     this.pathStuckAt.delete(id);
