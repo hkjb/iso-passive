@@ -22,12 +22,18 @@ npm run build
 
 | Path | Role |
 |------|------|
-| `src/iso/` | Pure tile ↔ screen math (`coords.ts`, `depth.ts`) |
-| `src/simulation/` | Resources, morale (hidden), reputation |
-| `src/entities/` | NPC, Building, Tower data |
-| `src/systems/` | Phaser rendering & game loops |
-| `src/scenes/` | GameScene (world), UIScene (HUD) |
-| `src/utils/` | Noise proc-gen, names, canvas portraits |
+| `core/iso/` | Tile ↔ screen math (shared) |
+| `core/map/` | Procedural generation (shared) |
+| `core/entity/` | Entity/stat/state machine (shared) |
+| `core/controller/` | Normalized input interface (shared) |
+| `core/ai/` | Behavior tree / utility AI (shared) |
+| `core/ui/` | HUD primitives (shared) |
+| `core/simulation/` | Resources, morale, reputation (shared) |
+| `src/` | Passive game (existing, unchanged) |
+| `games/tactics/` | Turn-based iso combat (future) |
+| `games/fighter/` | 2D physics fighter (future) |
+| `games/majesty/` | Top-down RTS (future) |
+| `tools/agent-scripts/` | Agent instruction docs |
 
 ## Core loop (scaffolded)
 
