@@ -1,7 +1,12 @@
 /** Shared terrain taxonomy — used by map, procgen, pathfinding, and AI. */
 
+/** Mehara cut / invasion highway — not the old maru. */
 export function isRoadTerrain(t: TerrainType): boolean {
   return t === 'road' || t === 'bridge';
+}
+
+export function isMaruTerrain(t: TerrainType): boolean {
+  return t === 'maru';
 }
 
 export type TerrainType =
@@ -14,7 +19,8 @@ export type TerrainType =
   | 'forest'
   | 'hill'
   | 'mountain'
-  | 'road';
+  | 'road'
+  | 'maru';
 
 import type { EnemyKind } from '@/entities/Enemy';
 
@@ -59,6 +65,7 @@ export function moveCostTerrain(t: TerrainType, kind?: EnemyKind): number {
     switch (t) {
       case 'road':
       case 'bridge':
+      case 'maru':
         return 1;
       case 'grass':
       case 'beach':
@@ -76,6 +83,8 @@ export function moveCostTerrain(t: TerrainType, kind?: EnemyKind): number {
     case 'road':
     case 'bridge':
       return 1;
+    case 'maru':
+      return 5;
     case 'grass':
       return 6;
     case 'forest':

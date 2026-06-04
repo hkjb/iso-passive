@@ -8,6 +8,10 @@ export function createMorale(): MoraleState {
   return { value: 70 };
 }
 
+export function adjustMorale(morale: MoraleState, delta: number): void {
+  morale.value = Math.max(0, Math.min(100, morale.value + delta));
+}
+
 /** Flag response delay multiplier: lower morale = slower response. */
 export function flagResponseMultiplier(morale: MoraleState): number {
   return 0.5 + (morale.value / 100) * 1.5;

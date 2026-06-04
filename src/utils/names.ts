@@ -1,15 +1,17 @@
-const FIRST = [
-  'Aldric', 'Bryn', 'Cedric', 'Dara', 'Ewan', 'Fenn', 'Greta', 'Hale',
-  'Iris', 'Joss', 'Kira', 'Lorn', 'Mira', 'Noll', 'Orin', 'Pella',
-];
-const LAST = [
-  'Ashford', 'Briar', 'Crown', 'Dale', 'Ember', 'Frost', 'Glen', 'Hearth',
-  'Ivy', 'Jade', 'Keel', 'Lark', 'Moss', 'North', 'Oak', 'Pine',
-];
+import { randomMarchName } from '@/world/tethara';
+
 const CLASSES = ['scout', 'archer', 'militia', 'herbalist'] as const;
 const PERSONALITIES = ['cautious', 'reckless', 'steady'] as const;
-const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
-const RAID_EPITHETS = ['Raid', 'Incursion', 'Assault', 'Sortie'];
+
+/** Root-flavored given names (Hoor-Ah). */
+const FIRST = [
+  'Tev', 'Arven', 'Osre', 'Orvast', 'Serat', 'Maren', 'Keth', 'Varin',
+  'Ostin', 'Marat', 'Gath', 'Kelda', 'Urven', 'Anri', 'Rath',
+];
+const LAST = [
+  'Mar-Kel', 'Anvar', 'Gathrim', 'Ostven', 'Urthal', 'Kethmar',
+  'Varath', 'Maren', 'Serat', 'Orvast',
+];
 
 export function randomNpcName(rng: () => number = Math.random): string {
   const f = FIRST[Math.floor(rng() * FIRST.length)];
@@ -25,8 +27,7 @@ export function randomPersonality(rng: () => number = Math.random): (typeof PERS
   return PERSONALITIES[Math.floor(rng() * PERSONALITIES.length)];
 }
 
+/** Kurgali march name (Tethara). */
 export function randomRaidName(rng: () => number = Math.random): string {
-  const season = SEASONS[Math.floor(rng() * SEASONS.length)];
-  const epithet = RAID_EPITHETS[Math.floor(rng() * RAID_EPITHETS.length)];
-  return `the ${season} ${epithet}`;
+  return randomMarchName(rng);
 }

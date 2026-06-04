@@ -613,7 +613,7 @@ export class UIScene extends Phaser.Scene {
       .text(
         FOOTER.x + 8,
         footerY() + 4,
-        'Pan: drag · Space+drag · WASD  |  Right-click: deselect  |  Zoom: wheel or slider  |  Esc cancel',
+        'Pan: drag · Space+drag · WASD  |  Right-click: deselect  |  Zoom: wheel  |  Esc cancel placement',
         { fontSize: '11px',        fontFamily: UI_FONT,
         color: '#6c757d' }
       )
@@ -704,7 +704,7 @@ export class UIScene extends Phaser.Scene {
       (payload: PlacementHoverPayload) => {
         const labels: Record<PlacementHoverPayload['validity'], string> = {
           valid: 'Valid placement',
-          blocked: 'Not connected to invasion routes',
+          blocked: 'Not linked to the Cut',
           water: 'Cannot place on water',
           out: '',
         };
@@ -990,7 +990,7 @@ export class UIScene extends Phaser.Scene {
 
     if (!this.objectiveShown) {
       this.objectiveShown = true;
-      this.objectiveFullText = `Objective: discover ${data.poisTotal} sites · survive raids · raise reputation to 70`;
+      this.objectiveFullText = `Hold the hub · read ${data.poisTotal} mnemonic sites · survive Kurgali musters · reputation 70`;
     }
 
     const gold = Math.floor(data.resources.gold);
@@ -1304,19 +1304,19 @@ export class UIScene extends Phaser.Scene {
     const m = Math.max(1, data.peaceProgress.untilMajor);
     let fillColor = 0x52b788;
     let fillW = 0;
-    let label = `Peace ${s}/${m} until major invasion`;
+    let label = `Quiet ${s}/${m} until major muster`;
     const atPeace = !data.raidActive && !data.raidTelegraphing;
 
     if (data.raidTelegraphing) {
       fillW = t.w;
       fillColor = 0xff9f1c;
-      label = `Major assault incoming — ${data.raidName ?? 'Raid'}`;
+      label = `Gar-echo — ${data.raidName ?? 'march'} incoming`;
       this.stopThreatPulse();
     } else if (data.raidActive) {
       fillW = t.w;
       fillColor = 0xef476f;
-      const kind = data.raidIsMajor ? 'Major raid' : 'Skirmish';
-      label = `${kind}: ${data.raidName ?? 'Raid'}`;
+      const kind = data.raidIsMajor ? 'Major muster' : 'Skirmish';
+      label = `${kind}: ${data.raidName ?? 'March'}`;
       this.stopThreatPulse();
     } else if (atPeace) {
       if (s >= m - 1) fillColor = 0xef476f;

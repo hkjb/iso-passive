@@ -58,6 +58,7 @@ const TERRAIN_COLORS: Record<TerrainType, number> = {
   river: 0x2a5f8a,
   bridge: 0x8b7355,
   road: 0x9a8b72,
+  maru: 0x7a8f62,
   grass: 0x5a9355,
   beach: 0xd4b896,
   forest: 0x3a6b48,
@@ -440,6 +441,17 @@ export class MapSystem {
         g.moveTo(cx - hw * 0.4, topY);
         g.lineTo(cx + hw * 0.4, topY);
         g.strokePath();
+      }
+    }
+    if (terrain === 'maru') {
+      g.lineStyle(1.5, 0x5c6b48, 0.45);
+      g.beginPath();
+      g.moveTo(cx - hw * 0.35, topY + 1);
+      g.lineTo(cx + hw * 0.2, topY - 1);
+      g.strokePath();
+      if (tileRand(tx, ty, 9) > 0.6) {
+        g.fillStyle(0x6a7a52, 0.25);
+        g.fillCircle(cx - hw * 0.15, topY, 2);
       }
     }
     if (terrain === 'bridge') {

@@ -33,18 +33,18 @@ export function describeTower(
   defender: NPC | null | undefined
 ): SelectedTowerInfo {
   const lines = [
-    `Arrow fire · ${tower.range} tile range`,
-    `${tower.damage} damage · ${(tower.cooldownMs / 1000).toFixed(1)}s between shots`,
-    'Tower shoots raiders automatically',
+    `Cut-watcher · ${tower.range} tile range`,
+    `${tower.damage} harm · ${(tower.cooldownMs / 1000).toFixed(1)}s between volleys`,
+    'Commands marchers off the made way',
   ];
   if (defender?.alive) {
-    lines.push(`Guard: ${defender.name} patrols nearby`);
+    lines.push(`Posted: ${defender.name} holds the rim`);
   } else {
-    lines.push('Guard: unassigned');
+    lines.push('Posted: none — rim unwatched');
   }
 
   return {
-    label: 'Watch tower',
+    label: 'Cut-watcher',
     tileX: tower.tileX,
     tileY: tower.tileY,
     range: tower.range,

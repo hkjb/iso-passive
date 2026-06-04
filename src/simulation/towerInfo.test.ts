@@ -19,7 +19,7 @@ describe('towerInfo', () => {
     );
     const info = describeTower(tower, defender);
     expect(info.range).toBeGreaterThan(0);
-    expect(info.detailLines.some((l) => l.includes('Arrow fire'))).toBe(true);
-    expect(info.detailLines.some((l) => l.includes('Guard'))).toBe(true);
+    expect(info.detailLines.some((l) => l.includes('Cut-watcher'))).toBe(true);
+    expect(info.detailLines.some((l) => l.includes('Posted'))).toBe(true);
   });
 });

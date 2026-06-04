@@ -14,6 +14,7 @@ describe('terrainVisual', () => {
       terrainElevation('grass')
     );
     expect(terrainElevation('beach')).toBe(terrainElevation('grass'));
+    expect(terrainElevation('maru')).toBe(terrainElevation('road'));
     expect(terrainElevation('grass')).toBeLessThan(terrainElevation('forest'));
     expect(terrainElevation('forest')).toBeLessThan(terrainElevation('hill'));
     expect(terrainElevation('hill')).toBeLessThan(terrainElevation('mountain'));

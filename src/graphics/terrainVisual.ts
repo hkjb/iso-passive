@@ -13,6 +13,7 @@ export function terrainElevation(type: TerrainType): number {
       return 1;
     case 'bridge':
     case 'road':
+    case 'maru':
       return 1;
     case 'grass':
     case 'beach':

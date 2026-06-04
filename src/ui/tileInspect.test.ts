@@ -15,9 +15,11 @@ describe('tileInspect', () => {
       enemyCount: 0,
       taxCollectorHere: false,
     });
-    expect(info.title).toBe('Grasslands');
-    expect(info.detailLines.some((l) => l.includes('Explore flag'))).toBe(true);
-    expect(info.detailLines.some((l) => l.includes('Aldric'))).toBe(true);
+    expect(info.title).toBe('Open grass');
+    expect(info.detailLines.some((l) => l.includes('Scout flag'))).toBe(true);
+    expect(info.detailLines.some((l) => l.includes('Company: Aldric'))).toBe(
+      true
+    );
     expect(info.detailLines.at(-1)).toBe('Tile 4, 9');
   });
 
@@ -35,13 +37,11 @@ describe('tileInspect', () => {
       taxCollectorHere: false,
     });
     expect(info.detailLines.join(' ')).toContain('Isolated');
-    expect(info.detailLines.some((l) => l.includes('invasion routes'))).toBe(
-      true
-    );
+    expect(info.detailLines.some((l) => l.includes('the Cut'))).toBe(true);
   });
 
   it('formats water without build hint', () => {
-    expect(terrainCaption('deep_water', false)).toContain('Open sea');
+    expect(terrainCaption('deep_water', false)).toContain('Offshore');
     const info = describeSelectedTile({
       tileX: 0,
       tileY: 0,

@@ -1,6 +1,6 @@
 # Passive — Isometric Town Sim
 
-Passive tower-defense / idle town sim in the browser. Place towers and flags; NPCs respond autonomously. Phaser 3.90 + Vite + TypeScript.
+Passive tower-defense / idle town sim in the browser, set in **Hoor-Ah** (Tethara canon — see `tools/agent-scripts/tethara.md`). Place towers and flags; NPCs respond autonomously. Phaser 3.90 + Vite + TypeScript.
 
 ## Development
 

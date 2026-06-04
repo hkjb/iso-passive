@@ -6,6 +6,12 @@
 
 ---
 
+## Lore (Tethara / Hoor-Ah)
+
+When changing player-facing terrain, raid, POI, or campaign copy, read **`tools/agent-scripts/tethara.md`** and `src/world/tethara.ts`. Do not resolve OPEN canon gaps in code.
+
+---
+
 ## Rules
 
 - Game logic uses **tile coordinates**; screen coords only at render boundaries via `src/iso/coords.ts` and `MapSystem.screenToTile()`.

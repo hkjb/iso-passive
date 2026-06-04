@@ -37,6 +37,14 @@ function setInlandRoad(terrain: TerrainType[][], x: number, y: number): void {
   setRoad(terrain, x, y);
 }
 
+/** Desire path / maru — worn ground-memory, not the Mehara cut. */
+function setMaru(terrain: TerrainType[][], x: number, y: number): void {
+  if (!inMapBounds(x, y)) return;
+  const t = terrain[y][x];
+  if (t === 'road' || t === 'bridge') return;
+  if (canCarveRoad(t)) terrain[y][x] = 'maru';
+}
+
 function roadGenSeed(
   castleTile: { x: number; y: number },
   front: RaidFront,
@@ -522,7 +530,7 @@ export function scatterAncientPathRemnants(
     ];
     const dir = dirs[(seed + i) % dirs.length];
     for (let step = 0; step < len; step++) {
-      setRoad(terrain, cx, cy);
+      setMaru(terrain, cx, cy);
       const nx = cx + dir[0];
       const ny = cy + dir[1];
       if (!inMapBounds(nx, ny) || !townReachable[ny][nx]) break;

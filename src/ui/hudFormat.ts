@@ -28,7 +28,7 @@ export function buildHudEventLines(data: SimUpdatePayload): HudEventLine[] {
     lines.push({
       icon: '⚠',
       text: truncateEventText(
-        `Major assault — ${data.raidName} from ${data.raidFront ?? '?'}`
+        `Gar-echo — ${data.raidName} · ${data.raidFront ?? '?'}`
       ),
     });
   } else if (data.raidActive && data.raidName) {
@@ -45,7 +45,7 @@ export function buildHudEventLines(data: SimUpdatePayload): HudEventLine[] {
     lines.push({
       icon: '⚠',
       text: truncateEventText(
-        s > 0 ? `Threat ${s}/${m} until major` : 'Calm before first skirmish'
+        s > 0 ? `Hoof-count ${s}/${m} until major` : 'Quiet marches — for now'
       ),
     });
   }

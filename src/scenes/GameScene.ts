@@ -101,7 +101,12 @@ import {
   FLAG_REMOVE_COST,
 } from '@/simulation/flagCosts';
 import { spendGold } from '@/simulation/resources';
-import { POI_REWARD_GOLD } from '@/world/poi';
+import { applyPoiDiscoveryReward } from '@/world/poi';
+import { adjustMorale } from '@/simulation/morale';
+import {
+  GHOST_RIVER_SCOUT_REP,
+  tileTouchesGhostRiver,
+} from '@/world/tethara';
 
 export type { PlacementMode };
 
@@ -251,12 +256,19 @@ export class GameScene extends Phaser.Scene {
     this.npcSystem.setOnPoiDiscovered((poiId) => {
       const poi = this.poiSystem.getPois().find((p) => p.id === poiId);
       if (!poi) return;
-      const reward = POI_REWARD_GOLD[poi.kind];
-      this.simulation.resources.gold += reward;
-      this.events.emit(
-        GAME_EVENTS.autopilotPlaced,
-        `Discovered ${poi.kind}: +${reward}g`
+      const reward = applyPoiDiscoveryReward(
+        poi.kind,
+        this.mapSystem.getTerrain(),
+        poi.tileX,
+        poi.tileY
       );
+      this.simulation.resources.gold += reward.gold;
+      this.simulation.reputation.value = Math.min(
+        100,
+        this.simulation.reputation.value + reward.reputation
+      );
+      adjustMorale(this.simulation.morale, reward.morale);
+      this.events.emit(GAME_EVENTS.autopilotPlaced, reward.toast);
       this.syncUI();
     });
     this.towerSystem = new TowerSystem(
@@ -821,10 +833,18 @@ export class GameScene extends Phaser.Scene {
           const flag = this.flagSystem.place(mode, iso.x, iso.y);
           if (flag) {
             this.assignFlagToHeroes(flag);
-            this.events.emit(
-              GAME_EVENTS.autopilotPlaced,
-              `${mode} flag placed (−${cost}g)`
-            );
+            let msg = `${mode === 'explore' ? 'Scout' : 'Hunt'} flag placed (−${cost}g)`;
+            if (
+              mode === 'explore' &&
+              tileTouchesGhostRiver(this.mapSystem.getTerrain(), iso.x, iso.y)
+            ) {
+              this.simulation.reputation.value = Math.min(
+                100,
+                this.simulation.reputation.value + GHOST_RIVER_SCOUT_REP
+              );
+              msg += ' · ghost river heard you';
+            }
+            this.events.emit(GAME_EVENTS.autopilotPlaced, msg);
           }
         } else {
           this.events.emit(

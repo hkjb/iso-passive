@@ -23,29 +23,31 @@ export interface TileInspectInput {
 }
 
 const TERRAIN_LABELS: Record<TerrainType, string> = {
-  grass: 'Grasslands',
-  beach: 'Beach',
+  grass: 'Open grass',
+  beach: 'Coastal sand',
   forest: 'Forest',
   hill: 'Hills',
   mountain: 'Mountains',
   water: 'Shallow water',
-  deep_water: 'Deep water',
-  river: 'River',
-  road: 'Road',
-  bridge: 'Bridge',
+  deep_water: 'Open sea',
+  river: 'Ghost river',
+  road: 'The Cut',
+  maru: 'Old maru',
+  bridge: 'Ford bridge',
 };
 
 const TERRAIN_HINTS: Partial<Record<TerrainType, string>> = {
-  grass: 'Open ground',
+  grass: 'Unsettled ground',
   beach: 'Sandy shore',
   forest: 'Slows movement; wolves pass through',
   hill: 'Higher ground',
   mountain: 'Impassable',
   water: 'Not walkable',
-  deep_water: 'Open sea',
-  river: 'Not walkable',
-  road: 'Invasion highway',
-  bridge: 'River crossing',
+  deep_water: 'Offshore — still being read below',
+  river: 'Mnemonic channel — water remembers',
+  road: 'Made way — Kurgali hooves prefer this',
+  maru: 'Desire path — ground still knows feet',
+  bridge: 'Crossing over ghost water',
 };
 
 export function terrainDisplayName(terrain: TerrainType): string {
@@ -69,15 +71,17 @@ export function terrainDetailParts(
   if (hint) parts.push(hint);
   if (isWalkableTerrain(terrain)) {
     parts.push(
-      reachable ? 'Connected to town routes' : 'Isolated from town routes'
+      reachable
+        ? 'Linked to the Cut from town'
+        : 'Isolated from the Cut'
     );
   }
   return parts;
 }
 
 const FLAG_LABELS: Record<FlagType, string> = {
-  explore: 'Explore flag — heroes scout this tile',
-  hunt: 'Hunt flag — heroes hunt here',
+  explore: 'Scout flag — heroes take the route here',
+  hunt: 'Hunt flag — heroes drive game from here',
 };
 
 export function describeSelectedTile(input: TileInspectInput): SelectedTileInfo {
@@ -85,7 +89,7 @@ export function describeSelectedTile(input: TileInspectInput): SelectedTileInfo 
   if (!terrain) {
     return {
       title: 'Off map',
-      detailLines: ['Click inside the kingdom'],
+      detailLines: ['Beyond the known marches'],
     };
   }
 
@@ -94,38 +98,41 @@ export function describeSelectedTile(input: TileInspectInput): SelectedTileInfo 
   if (!isLandTerrain(terrain)) {
     detailLines.push('Cannot build here');
   } else if (!input.reachable) {
-    detailLines.push('Buildings must connect to invasion routes');
+    detailLines.push('Buildings must link to the Cut');
   }
 
   if (input.invasionFront) {
-    detailLines.push(`Invasion front · ${input.invasionFront}`);
+    detailLines.push(`Kurgali march · ${input.invasionFront}`);
   }
 
   if (input.poi) {
     detailLines.push(
       input.poi.discovered
-        ? `${POI_LABELS[input.poi.kind]} · discovered`
-        : `${POI_LABELS[input.poi.kind]} · undiscovered site`
+        ? `${POI_LABELS[input.poi.kind]} · read`
+        : `${POI_LABELS[input.poi.kind]} · not yet opened`
     );
   }
 
   if (input.flag) {
     detailLines.push(FLAG_LABELS[input.flag]);
+    if (terrain === 'river' || input.flag === 'explore') {
+      detailLines.push('Ghost rivers carry scout word farther');
+    }
   }
 
   if (input.taxCollectorHere) {
-    detailLines.push('Tax collector is here');
+    detailLines.push('Tithe-walker is here');
   }
 
   for (const h of input.heroes) {
-    detailLines.push(`Hero: ${h.name} · ${h.class}`);
+    detailLines.push(`Company: ${h.name} · ${h.class}`);
   }
 
   if (input.enemyCount > 0) {
     detailLines.push(
       input.enemyCount === 1
-        ? '1 enemy on this tile'
-        : `${input.enemyCount} enemies on this tile`
+        ? '1 marcher on this tile'
+        : `${input.enemyCount} marchers on this tile`
     );
   }
 

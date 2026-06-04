@@ -24,15 +24,15 @@ export interface SelectedBuildingInfo {
 }
 
 const DISPLAY_NAMES: Record<BuildingType, string> = {
-  castle: 'Castle',
-  farm: 'Farm',
-  house: 'House',
-  market: 'Market',
-  guild_ranger: 'Ranger hall',
-  guild_wizard: 'Wizard hall',
-  guild_warrior: 'Warrior hall',
+  castle: 'Hold fastness',
+  farm: 'Gath field',
+  house: 'Hearth stead',
+  market: 'Gat-ket stall',
+  guild_ranger: 'Scout lodge',
+  guild_wizard: 'Lector post',
+  guild_warrior: 'Militia hall',
   barracks: 'Barracks',
-  graveyard: 'Graveyard',
+  graveyard: 'Ost yard',
 };
 
 export function buildingDisplayName(type: BuildingType): string {
@@ -59,10 +59,10 @@ export function describeBuilding(
   if (building.type === 'graveyard') {
     lines.push(
       fallenCount > 0
-        ? `${fallenCount} fallen hero${fallenCount === 1 ? '' : 'es'} honored`
-        : 'No heroes have fallen — yet'
+        ? `${fallenCount} name${fallenCount === 1 ? '' : 's'} in the bone record`
+        : 'No names in the yard yet'
     );
-    lines.push('The fallen are remembered here');
+    lines.push('Death returns to ground — the record accumulates');
   }
 
   if (isTaxTarget(building.type)) {

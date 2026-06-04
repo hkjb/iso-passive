@@ -252,8 +252,8 @@ export function findFrontSpawnTiles(
 }
 
 export const FRONT_LABELS: Record<RaidFront, string> = {
-  north: 'the North',
-  south: 'the South',
-  east: 'the East',
-  west: 'the West',
+  north: 'sunrise march',
+  south: 'sunset march',
+  east: 'east march',
+  west: 'west march',
 };

@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { randomRaidName } from '@/utils/names';
+import { randomMarchName } from '@/world/tethara';
 import {
   updateReputationFromRaid,
   type RaidMetrics,
@@ -195,7 +195,7 @@ export class RaidSystem {
 
     const isMajor = this.skirmishCount >= MAJOR_AFTER_SKIRMISHES;
     const front = fronts[Math.floor(Math.random() * fronts.length)];
-    const name = randomRaidName();
+    const name = randomMarchName();
 
     if (isMajor) {
       this.pendingMajor = { front, name };
