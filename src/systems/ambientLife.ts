@@ -71,7 +71,6 @@ export class AmbientLifeSystem {
   private logicAcc = 0;
   private logicCursor = 0;
   private raidHidden = false;
-  private worldSeed = 0;
 
   constructor(
     private scene: Phaser.Scene,
@@ -82,7 +81,6 @@ export class AmbientLifeSystem {
     const key = buildingLayoutKey(buildings);
     if (key === this.layoutKey && this.agents.length > 0) return;
     this.layoutKey = key;
-    this.worldSeed = worldSeed;
     this.syncBuildingTiles(buildings);
 
     for (const a of this.agents) a.gfx.destroy();

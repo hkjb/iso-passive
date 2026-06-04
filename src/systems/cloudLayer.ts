@@ -43,18 +43,14 @@ export class CloudLayer {
   private readonly wind: WindConfig;
   private scrollTilesX = 0;
   private scrollTilesY = 0;
-  private readonly mapW: number;
-  private readonly mapH: number;
 
   constructor(
     scene: Phaser.Scene,
-    private map: MapSystem,
+    map: MapSystem,
     mapW: number,
     mapH: number,
     seed: number
   ) {
-    this.mapW = mapW;
-    this.mapH = mapH;
     this.wind = windFromSeed(seed);
 
     const mask = buildCloudMask(mapW, mapH, seed);

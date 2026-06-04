@@ -1,7 +1,16 @@
 import type { PlacementMode } from '@/systems/map';
-import { isGuildPlacementMode } from '@/systems/map';
 import { FLAG_PLACE_COST } from '@/simulation/flagCosts';
 import { GUILD_BUILD_COST } from '@/simulation/guild';
+
+function isGuildPlacementMode(
+  mode: PlacementMode
+): mode is 'guild_ranger' | 'guild_wizard' | 'guild_warrior' {
+  return (
+    mode === 'guild_ranger' ||
+    mode === 'guild_wizard' ||
+    mode === 'guild_warrior'
+  );
+}
 
 const GUILD_LABELS: Record<
   'guild_ranger' | 'guild_wizard' | 'guild_warrior',

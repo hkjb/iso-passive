@@ -51,7 +51,6 @@ describe('scrollClampForMap', () => {
   it('centers when the view is larger than the map bounds', () => {
     const vpW = 720;
     const vpH = 1200;
-    const bounds = getMapScreenBounds(MAP_SCROLL_PADDING);
     const zoom = 0.2;
     const centered = scrollCenteredOnMap(vpW, vpH, zoom);
     const { scrollX, scrollY } = scrollClampForMap(
@@ -74,7 +73,6 @@ describe('scrollClampForMap', () => {
     const viewH = 480 / zoom;
     const maxX = bounds.x + bounds.width - viewW;
     const maxY = bounds.y + bounds.height - viewH;
-    const minX = bounds.x;
     const minY = bounds.y;
 
     const { scrollX, scrollY } = scrollClampForMap(640, 480, zoom, 1e6, 1e6);

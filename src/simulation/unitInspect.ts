@@ -58,7 +58,7 @@ export function describeSelectedNpc(
   behaviorLabel: string
 ): SelectedUnitCard {
   const role = npc.homeTowerId ? 'Watch guard' : 'Hero';
-  const titleLine = `${npc.name} · ${npc.class}`;
+  const titleLine = `${npc.name} · ${role} · ${npc.class}`;
   const lines = [
     `HP ${Math.ceil(npc.hp)}/${npc.maxHp}`,
     `Kills ${npc.stats.kills} · Flags ${npc.stats.flagsAnswered} · Raids ${npc.stats.raidsSurvived}`,

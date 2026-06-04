@@ -92,10 +92,6 @@ function deepWaterNeighborRatio(terrain: TerrainType[][]): number {
   return deep > 0 ? withDeepNeighbor / deep : 0;
 }
 
-function inMapBounds(x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < MAP_WIDTH && y < MAP_HEIGHT;
-}
-
 describe('carveInvasionRoads', () => {
   it('uses narrow gate entrances and roads to the castle (not full border)', () => {
     const terrain = grassMap();

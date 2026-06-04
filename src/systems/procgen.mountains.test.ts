@@ -12,23 +12,6 @@ function countTerrain(terrain: TerrainType[][], type: TerrainType): number {
   return n;
 }
 
-function countNearCastle(
-  terrain: TerrainType[][],
-  castle: { x: number; y: number },
-  radius: number,
-  type: TerrainType
-): number {
-  let n = 0;
-  for (let y = 0; y < terrain.length; y++) {
-    for (let x = 0; x < terrain[0].length; x++) {
-      const d = Math.abs(x - castle.x) + Math.abs(y - castle.y);
-      if (d > radius) continue;
-      if (terrain[y][x] === type) n++;
-    }
-  }
-  return n;
-}
-
 describe('generateWorld mountains', () => {
   it('places a visible number of mountain tiles on the landmass', () => {
     const world = generateWorld(4242);

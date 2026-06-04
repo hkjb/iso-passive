@@ -1,8 +1,5 @@
 import Phaser from 'phaser';
-import {
-  createWorldLabel,
-  syncContainerLabels,
-} from '@/graphics/textQuality';
+import { syncContainerLabels } from '@/graphics/textQuality';
 import type { MapSystem } from './map';
 import type { Resources } from '@/simulation/resources';
 

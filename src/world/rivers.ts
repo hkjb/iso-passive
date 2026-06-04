@@ -282,7 +282,7 @@ export function countTerrain(
 /** True when some river tile touches mountain upstream and open water downstream. */
 export function riversLinkMountainsToSea(
   terrain: TerrainType[][],
-  townReachable: boolean[][]
+  _townReachable: boolean[][]
 ): boolean {
   let riverNearMountain = false;
   let riverNearWater = false;

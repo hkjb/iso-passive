@@ -335,10 +335,6 @@ export function carveInvasionRoads(
   }
 }
 
-function isOceanTile(t: TerrainType): boolean {
-  return t === 'water' || t === 'deep_water';
-}
-
 /** Water tile directly beside walkable land (surf zone seed). */
 function waterTouchesLand(terrain: TerrainType[][], x: number, y: number): boolean {
   if (terrain[y][x] !== 'water') return false;

@@ -1,7 +1,6 @@
 import Phaser from 'phaser';
 import { GameScene } from './GameScene';
 import { isGuildPlacementMode, type PlacementMode } from '@/systems/map';
-import type { NpcBehavior } from '@/entities/NPC';
 import { reputationTierLines } from '@/simulation/prestige';
 import { GUILD_UPGRADE_COST } from '@/simulation/guild';
 import { FLAG_PLACE_COST } from '@/simulation/flagCosts';
@@ -68,20 +67,7 @@ import { GameOverOverlay } from '@/ui/gameOverOverlay';
 import { CampaignVictoryOverlay } from '@/ui/campaignVictoryOverlay';
 import { StartGameOverlay } from '@/ui/startGameOverlay';
 import { TOOL_COLORS, UI_FONT, UI_FONT_MONO } from '@/ui/theme';
-import {
-  ensurePlaceholderPortrait,
-  ensurePortraitTexture,
-} from '@/utils/portraits';
-
-const BEHAVIOR_COLORS: Record<NpcBehavior, string> = {
-  idle: '#52b788',
-  wandering: '#e9c46a',
-  to_flag: '#e9c46a',
-  to_loot: '#e9c46a',
-  fleeing: '#ef476f',
-  engaging: '#ef476f',
-  resting: '#90e0ef',
-};
+import { ensurePlaceholderPortrait } from '@/utils/portraits';
 
 const MODE_CHIP_COPY: Partial<
   Record<PlacementMode, { title: string; detail: string }>

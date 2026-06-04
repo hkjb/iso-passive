@@ -257,7 +257,8 @@ export class PoiGuardSystem {
       Math.floor(guard.tileX),
       Math.floor(guard.tileY)
     );
-    let speed = guard.speed * forestSpeedMultiplier(terrain, guard.kind);
+    let speed =
+      guard.speed * forestSpeedMultiplier(terrain, guard.kind === 'wolf');
     if (state.mood === 'provoke') speed *= 1.18;
     if (state.mood === 'prowl') speed *= 1.05;
 

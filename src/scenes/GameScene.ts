@@ -169,7 +169,6 @@ export class GameScene extends Phaser.Scene {
     GameScene.startModalCompleted = false;
   }
   private goldTrack = { gold: 0, t: 0 };
-  private castleTileFocus = { x: 24, y: 24 };
   private cameraViewportReady = false;
   private userAdjustedZoom = false;
   private uiModalBlocksKeyboard = false;
@@ -344,7 +343,6 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5, 0.5)
       .setScrollFactor(0)
       .setDepth(-10_000);
-    this.castleTileFocus = world.castleTile;
     this.setupCamera();
     this.layoutViewport();
     this.scale.on('resize', () => this.layoutViewport());
